@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private boolean pageReady = false;
     private String pendingTaskId = null;
     private boolean usedFallback = false;
+    private boolean contentReady = false;
     private boolean darkNow = false;
     private String lastError = "none";
 
@@ -67,7 +68,6 @@ public class MainActivity extends Activity {
         Reminders.ensureChannel(this);
 
         boolean dark = effectiveDark();
-        applySystemBars(dark);
 
         try {
             web = new WebView(this);
@@ -150,6 +150,8 @@ public class MainActivity extends Activity {
             web.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         }
         setContentView(web);
+        contentReady = true;
+        safeApplySystemBars(dark);
         applyInsets();
 
         if (saved != null) pendingTaskId = saved.getString("taskId");
@@ -243,7 +245,7 @@ public class MainActivity extends Activity {
         android.widget.Button b = new android.widget.Button(this);
         b.setText("Try again");
         b.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { setContentView(web); loadApp(); }
+            @Override public void onClick(View v) { setContentView(web); contentReady = true; loadApp(); }
         });
         android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
                 android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -309,24 +311,65 @@ public class MainActivity extends Activity {
         return mode == Configuration.UI_MODE_NIGHT_YES;
     }
 
+    /**
+     * A bar colour is cosmetic. It must never be able to stop the app starting, and it must never
+     * touch the window before the content view has created the decor: Window.getInsetsController()
+     * throws on some devices when the DecorView does not exist yet.
+     */
+    private void safeApplySystemBars(boolean dark) {
+        try {
+            applySystemBars(dark);
+        } catch (Throwable ignored) {
+            try { legacyBars(dark); } catch (Throwable ignored2) {}
+        }
+    }
+
     private void applySystemBars(boolean dark) {
+        if (!contentReady) return; // nothing to style yet
+        boolean done = false;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsetsController c = getWindow().getInsetsController();
+            WindowInsetsController c = null;
+            try { c = getWindow().getInsetsController(); } catch (Throwable ignored) {}
             if (c != null) {
                 int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 c.setSystemBarsAppearance(dark ? 0 : mask, mask);
+                done = true;
             }
-        } else {
-            View decor = getWindow().getDecorView();
-            int flags = decor.getSystemUiVisibility();
-            if (dark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            decor.setSystemUiVisibility(flags);
         }
-        int bg = Color.parseColor(dark ? "#0B1614" : "#F2FAF9");
-        getWindow().setBackgroundDrawable(new ColorDrawable(bg));
-        if (web != null) web.setBackgroundColor(bg);
+        if (!done) {
+            legacyBars(dark);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // The controller can be missing for one frame; try once the decor is attached.
+                final boolean d2 = dark;
+                try {
+                    getWindow().getDecorView().post(new Runnable() {
+                        @Override public void run() {
+                            try {
+                                WindowInsetsController c2 = getWindow().getInsetsController();
+                                if (c2 == null) return;
+                                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                                c2.setSystemBarsAppearance(d2 ? 0 : mask, mask);
+                            } catch (Throwable ignored) {}
+                        }
+                    });
+                } catch (Throwable ignored) {}
+            }
+        }
+        try {
+            int bg = Color.parseColor(dark ? "#0B1614" : "#F2FAF9");
+            getWindow().setBackgroundDrawable(new ColorDrawable(bg));
+            if (web != null) web.setBackgroundColor(bg);
+        } catch (Throwable ignored) {}
+    }
+
+    private void legacyBars(boolean dark) {
+        View decor = getWindow().getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        if (dark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        decor.setSystemUiVisibility(flags);
     }
 
     @Override
@@ -334,7 +377,7 @@ public class MainActivity extends Activity {
         super.onConfigurationChanged(cfg);
         if ("system".equals(Store.themePref(this))) {
             boolean dark = (cfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-            applySystemBars(dark);
+            safeApplySystemBars(dark);
             if (pageReady && web != null) {
                 web.evaluateJavascript("window.tempoApplySystemTheme && window.tempoApplySystemTheme()", null);
             }
@@ -399,7 +442,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setTheme(final boolean dark) {
             runOnUiThread(new Runnable() {
-                @Override public void run() { applySystemBars(dark); }
+                @Override public void run() { safeApplySystemBars(dark); }
             });
         }
 
