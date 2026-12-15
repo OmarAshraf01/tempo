@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tempo</string>
+    <string name="widget_desc">Today&#8217;s tasks, in time order</string>
+    <string name="widget_empty">Nothing due today</string>
+    <string name="channel_name">Task reminders</string>
+</resources>

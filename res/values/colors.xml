@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#FF00897B</color>
+    <color name="bg">#FFF2FAF9</color>
+    <color name="w_card">#FFFFFFFF</color>
+    <color name="w_ink">#FF0E2A27</color>
+    <color name="w_muted">#FF6B8A86</color>
+    <color name="w_line">#FFE3EFEC</color>
+    <color name="w_accent">#FF00897B</color>
+</resources>
