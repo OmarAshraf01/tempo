@@ -3,6 +3,8 @@
   'use strict';
 
   var KEY = 'tempo.v1';
+  var APP_VERSION = '1.5';
+
   var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   var MONTHS_L = ['january','february','march','april','may','june','july','august','september','october','november','december'];
   var DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
@@ -77,7 +79,15 @@
     pushNative();
   }
 
+  var nativeTimer = null;
   function pushNative() {
+    if (!window.TempoHost || !window.TempoHost.sync) return;
+    if (nativeTimer) clearTimeout(nativeTimer);
+    nativeTimer = setTimeout(pushNativeNow, 250);
+  }
+
+  function pushNativeNow() {
+    nativeTimer = null;
     if (!window.TempoHost || !window.TempoHost.sync) return;
     try {
       var tasks = state.tasks.map(function (t) {
@@ -525,18 +535,98 @@
     return isoOf(d);
   }
 
-  function menuHTML() {
+  function setRow(act, title, sub, value, chev) {
+    return '<div class="set-row" data-act="' + act + '">' +
+      '<div class="lab"><b>' + title + '</b>' + (sub ? '<span>' + sub + '</span>' : '') + '</div>' +
+      (value ? '<div class="val">' + value + '</div>' : '') +
+      (chev ? '<div class="chev">\u203a</div>' : '') + '</div>';
+  }
+
+  function settingsHTML() {
+    var st = hostStatus();
     var t = todayISO();
     var over = overdueTasks().length;
     var todays = activeTasks().filter(function (x) { return x.due === t; }).length;
-    var h = '<button data-act="search">Search</button>';
-    if (over) h += '<button data-act="push-overdue">Move ' + over + ' overdue to today</button>';
-    if (todays) h += '<button data-act="push-tomorrow">Move today\u2019s ' + todays + ' to tomorrow</button>';
-    h += '<button data-act="toggle-sort">Sort: ' + ((state.sortMode || 'priority') === 'priority' ? 'priority' : 'time') + '</button>';
-    h += '<button data-act="clear-completed">Clear completed</button>';
-    if (state.tasks.some(function (x) { return x.sample; })) h += '<button data-act="remove-samples">Remove example tasks</button>';
-    h += '<button data-act="reminders">Reminders</button><button data-act="appearance">Appearance</button><button data-act="about">About Tempo</button>';
+    var themeName = state.theme === 'light' ? 'Light' : state.theme === 'dark' ? 'Dark' : 'System';
+    var sortName = (state.sortMode || 'priority') === 'priority' ? 'Priority' : 'Time';
+    var diag = '';
+    try { if (window.TempoHost && window.TempoHost.diagnostics) diag = String(window.TempoHost.diagnostics()).split('\n').slice(0, 2).join(' \u00b7 '); } catch (e) {}
+
+    var h = '<div class="set-group"><div class="set-group-t">Appearance</div>' +
+      setRow('appearance', 'Theme', 'System, light or dark', themeName, true) + '</div>';
+
+    h += '<div class="set-group"><div class="set-group-t">Reminders</div>' +
+      setRow('reminders', 'Reminders', 'Notifications, exact alarms, background', (st ? (st.notif ? 'On' : 'Off') : 'App only'), true) + '</div>';
+
+    h += '<div class="set-group"><div class="set-group-t">Lists</div>' +
+      setRow('toggle-sort', 'Sort tasks by', 'How lists and projects are ordered', sortName, true) + '</div>';
+
+    h += '<div class="set-group"><div class="set-group-t">Quick actions</div>';
+    if (over) h += setRow('push-overdue', 'Move ' + over + ' overdue to today', '');
+    if (todays) h += setRow('push-tomorrow', 'Move today\u2019s ' + todays + ' to tomorrow', '');
+    h += setRow('clear-completed', 'Clear completed tasks', '');
+    if (state.tasks.some(function (x) { return x.sample; })) h += setRow('remove-samples', 'Remove the example tasks', '');
+    h += '</div>';
+
+    h += '<div class="set-group"><div class="set-group-t">Backup</div>' +
+      setRow('export-data', 'Export to Downloads', 'A single JSON file with every task and list') +
+      setRow('import-data', 'Import from a file', 'Replaces what is in the app now') + '</div>';
+
+    h += '<div class="set-group"><div class="set-group-t">About</div>' +
+      setRow('about', 'Tempo ' + APP_VERSION, 'Everything stays on this phone') +
+      (diag ? '<div class="set-row"><div class="lab"><b>Engine</b><span>' + esc(diag) + '</span></div></div>' : '') +
+      '</div>';
     return h;
+  }
+
+  function exportData() {
+    var json = JSON.stringify(state, null, 2);
+    try {
+      if (window.TempoHost && window.TempoHost.exportData) {
+        var where = window.TempoHost.exportData(json);
+        toast(where ? ('Saved to ' + where) : 'Could not write the file');
+        return;
+      }
+    } catch (e) {}
+    try {
+      var blob = new Blob([json], { type: 'application/json' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'tempo-backup.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast('Downloaded tempo-backup.json');
+    } catch (e2) { toast('Export failed'); }
+  }
+
+  function importData() {
+    try {
+      if (window.TempoHost && window.TempoHost.importData) { window.TempoHost.importData(); return; }
+    } catch (e) {}
+    toast('Import works in the installed app');
+  }
+
+  window.tempoImport = function (json) {
+    try {
+      var s2 = JSON.parse(json);
+      if (!s2 || !s2.tasks || !s2.projects) { toast('That file is not a Tempo backup'); return; }
+      state = s2;
+      state.tasks.forEach(normalise);
+      if (typeof state.tipDismissed !== 'boolean') state.tipDismissed = false;
+      if (state.theme !== 'light' && state.theme !== 'dark' && state.theme !== 'system') state.theme = 'system';
+      save(); render(); openSettings();
+      toast('Imported ' + state.tasks.length + ' tasks');
+    } catch (e) { toast('That file could not be read'); }
+  };
+
+  function openSettings() {
+    document.getElementById('settings-body').innerHTML = settingsHTML();
+    document.getElementById('settings').classList.add('on');
+  }
+
+  function closeSettings() {
+    document.getElementById('settings').classList.remove('on');
   }
 
   function viewToday() {
@@ -772,7 +862,7 @@
       : '<div class="step-empty" style="padding:14px 0">No task matches \u201c' + esc((sheet.q || '').trim()) + '\u201d</div>';
     return '<div class="sheet-title">Search</div>' +
       '<div class="field"><input id="f-search" placeholder="Search tasks and notes" autocomplete="off" value="' + esc(sheet.q || '') + '"></div>' +
-      body +
+      '<div id="searchResults">' + body + '</div>' +
       '<div class="sheet-actions"><button class="btn btn-soft" data-act="close-sheet">Done</button></div>';
   }
 
@@ -1029,21 +1119,16 @@
 
   /* ---------------- menu ---------------- */
 
-  function closeMenu() { menuOpen = false; document.getElementById('menu').classList.remove('on'); }
+  function closeMenu() { closeSettings(); }
 
-  function toggleMenu() {
-    menuOpen = !menuOpen;
-    document.getElementById('menu').classList.toggle('on', menuOpen);
-    var hasSamples = state.tasks.some(function (t) { return t.sample; });
-    document.querySelector('#menu [data-act="remove-samples"]').style.display = hasSamples ? 'block' : 'none';
-  }
+  function toggleMenu() { openSettings(); }
 
   /* ---------------- events ---------------- */
 
   document.addEventListener('click', function (e) {
     var el = e.target.closest ? e.target.closest('[data-act],[data-toggle],[data-edit],[data-step],[data-step-del],[data-step-tick],[data-project],[data-view],[data-due],[data-time],[data-pri],[data-proj],[data-color]') : null;
-    if (!el) { if (menuOpen) closeMenu(); return; }
-    if (!document.getElementById('menu').contains(el) && menuOpen) closeMenu();
+    if (!el) return;
+
 
     var v;
     if ((v = el.getAttribute('data-view'))) { setView(v); return; }
@@ -1084,18 +1169,20 @@
         d.projectId = pid === 'inbox' ? '' : pid;
       }
       openSheetTask(null, d);
-    } else if (act === 'search') { closeMenu(); openSheetSearch();
+    } else if (act === 'export-data') { exportData();
+    } else if (act === 'import-data') { importData();
+    } else if (act === 'search') { openSheetSearch();
     } else if (act === 'push-overdue') {
       var t0 = todayISO();
       state.tasks.forEach(function (x) { if (!x.done && x.due && x.due < t0) x.due = t0; });
-      save(); render(); closeMenu(); toast('Overdue moved to today');
+      save(); render(); openSettings(); toast('Overdue moved to today');
     } else if (act === 'push-tomorrow') {
       var t1 = todayISO(), tm = addDays(t1, 1), n = 0;
       state.tasks.forEach(function (x) { if (!x.done && x.due === t1) { x.due = tm; n++; } });
-      save(); render(); closeMenu(); toast(n + ' moved to tomorrow');
+      save(); render(); openSettings(); toast(n + ' moved to tomorrow');
     } else if (act === 'toggle-sort') {
       state.sortMode = (state.sortMode || 'priority') === 'priority' ? 'time' : 'priority';
-      save(); render(); closeMenu(); toast('Sorted by ' + (state.sortMode === 'priority' ? 'priority' : 'time'));
+      save(); render(); openSettings(); toast('Sorted by ' + (state.sortMode === 'priority' ? 'priority' : 'time'));
     } else if (act === 'show-all-steps') { draft.showAllSteps = true; renderSheet();
     } else if (act === 'add-step') {
       var si = document.getElementById('f-step');
@@ -1134,7 +1221,17 @@
     var id = e.target.id;
     if (id === 'f-date') { draft.due = e.target.value; document.getElementById('dueChips').innerHTML = dueChips(); }
     if (id === 'f-time') { draft.time = e.target.value; document.getElementById('timeChips').innerHTML = timeChips(); }
-    if (id === 'f-search') { sheet.q = e.target.value; renderSheet(); var f = document.getElementById('f-search'); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } return; }
+    if (id === 'f-search') {
+      sheet.q = e.target.value;
+      var box = document.getElementById('searchResults');
+      if (box) {
+        var list = searchResults(sheet.q);
+        box.innerHTML = list.length
+          ? '<div class="timeline single">' + list.map(function (t) { return rowHTML(t); }).join('') + '</div>'
+          : '<div class="step-empty" style="padding:14px 0">No task matches \u201c' + esc(sheet.q.trim()) + '\u201d</div>';
+      }
+      return;
+    }
     var se = e.target.getAttribute && e.target.getAttribute('data-step-edit');
     if (se != null && draft.subtasks[+se]) draft.subtasks[+se].title = e.target.value;
   });
@@ -1154,11 +1251,9 @@
   });
 
   document.getElementById('scrim').addEventListener('click', closeSheet);
-  document.getElementById('menuBtn').addEventListener('click', function (e) {
-    e.stopPropagation();
-    document.getElementById('menu').innerHTML = menuHTML();
-    toggleMenu();
-  });
+  document.getElementById('setBtn').addEventListener('click', function (e) { e.stopPropagation(); openSettings(); });
+  document.getElementById('searchBtn').addEventListener('click', function (e) { e.stopPropagation(); openSheetSearch(); });
+  document.getElementById('settingsBack').addEventListener('click', function () { closeSettings(); });
   document.getElementById('backBtn').addEventListener('click', function () { setView('projects'); });
 
   window.tempoHandleBack = function () {

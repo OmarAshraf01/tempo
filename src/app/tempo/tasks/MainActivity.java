@@ -17,6 +17,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
+import android.widget.Toast;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -30,6 +31,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Locale;
 
 /**
  * Tempo - a thin native shell around the local web UI in assets/.
@@ -43,6 +45,7 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private int insetTopCss = 0;
+    private int insetBottomCss = 0;
     private boolean pageReady = false;
     private String pendingTaskId = null;
     private boolean usedFallback = false;
@@ -86,6 +89,8 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
         s.setTextZoom(100);
+        s.setUseWideViewPort(false);   // lay out at the real device width, never the 980px fallback
+        s.setLoadWithOverviewMode(false);
         s.setMediaPlaybackRequiresUserGesture(true);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             s.setForceDark(WebSettings.FORCE_DARK_OFF);
@@ -149,6 +154,7 @@ public class MainActivity extends Activity {
         if (CrashHandler.hadCrash(this)) {
             web.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         }
+        edgeToEdge();
         setContentView(web);
         contentReady = true;
         safeApplySystemBars(dark);
@@ -256,6 +262,77 @@ public class MainActivity extends Activity {
         setContentView(box);
     }
 
+    /* ---------------- backup ---------------- */
+
+    private static final int REQ_IMPORT = 77;
+
+    private String exportData(String json) {
+        String name = "tempo-backup-" + new java.text.SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(new java.util.Date()) + ".json";
+        try {
+            byte[] bytes = json.getBytes("UTF-8");
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                android.content.ContentValues cv = new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+                cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/json");
+                cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Tempo");
+                android.net.Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) return "";
+                java.io.OutputStream out = getContentResolver().openOutputStream(uri);
+                if (out == null) return "";
+                out.write(bytes);
+                out.close();
+                return "Downloads/Tempo/" + name;
+            }
+            java.io.File dir = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) dir = getFilesDir();
+            if (!dir.exists()) dir.mkdirs();
+            java.io.File f = new java.io.File(dir, name);
+            java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+            fo.write(bytes);
+            fo.close();
+            return f.getAbsolutePath();
+        } catch (Throwable e) {
+            CrashHandler.write(this, e, "export failed");
+            return "";
+        }
+    }
+
+    private void pickBackup() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_IMPORT);
+        } catch (Throwable e) {
+            Toast.makeText(this, "No file picker on this phone", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_IMPORT || res != RESULT_OK || data == null || data.getData() == null) return;
+        try {
+            java.io.InputStream in = getContentResolver().openInputStream(data.getData());
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            final String json = bo.toString("UTF-8");
+            final String quoted = org.json.JSONObject.quote(json);
+            if (web != null) {
+                web.post(new Runnable() {
+                    @Override public void run() {
+                        web.evaluateJavascript("window.tempoImport && window.tempoImport(" + quoted + ")", null);
+                    }
+                });
+            }
+        } catch (Throwable e) {
+            Toast.makeText(this, "That file could not be read", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private String diagnostics() {
         String ua = "unknown";
         try { ua = WebSettings.getDefaultUserAgent(this); } catch (Exception ignored) {}
@@ -316,6 +393,25 @@ public class MainActivity extends Activity {
      * touch the window before the content view has created the decor: Window.getInsetsController()
      * throws on some devices when the DecorView does not exist yet.
      */
+    private void edgeToEdge() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                getWindow().setDecorFitsSystemWindows(false);
+            } else {
+                getWindow().getDecorView().setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+            }
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            getWindow().setNavigationBarColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                getWindow().setStatusBarContrastEnforced(false);
+                getWindow().setNavigationBarContrastEnforced(false);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private void safeApplySystemBars(boolean dark) {
         try {
             applySystemBars(dark);
@@ -409,8 +505,9 @@ public class MainActivity extends Activity {
                     top = insets.getSystemWindowInsetTop();
                     bottom = Math.max(insets.getSystemWindowInsetBottom(), 0);
                 }
-                v.setPadding(0, 0, 0, bottom);
+                v.setPadding(0, 0, 0, 0);
                 insetTopCss = Math.round(top / density);
+                insetBottomCss = Math.round(bottom / density);
                 pushInsets();
                 return insets;
             }
@@ -420,7 +517,8 @@ public class MainActivity extends Activity {
 
     private void pushInsets() {
         if (!pageReady || web == null) return;
-        web.evaluateJavascript("document.documentElement.style.setProperty('--inset-top','" + insetTopCss + "px');", null);
+        web.evaluateJavascript("document.documentElement.style.setProperty('--inset-top','" + insetTopCss + "px');"
+                + "document.documentElement.style.setProperty('--inset-bottom','" + insetBottomCss + "px');", null);
     }
 
     /* ---------------- bridge ---------------- */
@@ -458,6 +556,16 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String diagnostics() { return MainActivity.this.diagnostics(); }
+
+        @JavascriptInterface
+        public String exportData(final String json) { return MainActivity.this.exportData(json); }
+
+        @JavascriptInterface
+        public void importData() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() { pickBackup(); }
+            });
+        }
 
         @JavascriptInterface
         public String status() {

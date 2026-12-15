@@ -70,14 +70,32 @@ final class CrashHandler {
     }
 
     /** True when the last launch died before the screen painted. */
+    /** Only a crash from this same build counts; a new version starts clean and hardware-accelerated. */
     static boolean hadCrash(Context c) {
-        try { FileInputStream in = c.openFileInput(FLAG); in.close(); return true; }
-        catch (Throwable e) { return false; }
+        try {
+            FileInputStream in = c.openFileInput(FLAG);
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[64];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            return bo.toString("UTF-8").trim().equals(String.valueOf(versionCode(c)));
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     static void setCrashFlag(Context c) {
-        try { FileOutputStream fo = c.openFileOutput(FLAG, Context.MODE_PRIVATE); fo.write(1); fo.close(); }
-        catch (Throwable ignored) {}
+        try {
+            FileOutputStream fo = c.openFileOutput(FLAG, Context.MODE_PRIVATE);
+            fo.write(String.valueOf(versionCode(c)).getBytes("UTF-8"));
+            fo.close();
+        } catch (Throwable ignored) {}
+    }
+
+    private static int versionCode(Context c) {
+        try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionCode; }
+        catch (Throwable e) { return -1; }
     }
 
     static void clearCrashFlag(Context c) {
