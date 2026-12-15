@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'tempo.v1';
-  var APP_VERSION = '1.6';
+  var APP_VERSION = '1.7';
 
   var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   var MONTHS_L = ['january','february','march','april','may','june','july','august','september','october','november','december'];
@@ -22,7 +22,7 @@
   // Every attribute the tap handler understands. One list: the walker below and nothing else.
   var HANDLED = ['data-act', 'data-toggle', 'data-edit', 'data-step', 'data-step-del', 'data-step-tick',
     'data-project', 'data-view', 'data-due', 'data-time', 'data-pri', 'data-proj', 'data-color',
-    'data-theme-opt', 'data-set', 'data-repeat'];
+    'data-theme-opt', 'data-set', 'data-repeat', 'data-day', 'data-cal', 'data-calnav'];
 
   function handlerFor(node) {
     var el = node;
@@ -415,7 +415,8 @@
     var due = p.due;
     if (!due) {
       if (view === 'today') due = todayISO();
-      else if (view.indexOf('project:') === 0) due = null;
+      else if (view === 'upcoming') due = state.upcomingFocus || null;
+      else due = null;
     }
     var projectId = p.projectId;
     if (!projectId && view.indexOf('project:') === 0) {
@@ -441,7 +442,9 @@
     check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.4l2.6 2.6L16 9.4"/>',
     leaf: '<path d="M5 19c0-8 5-13 14-14 0 9-5 14-13 14H5z"/><path d="M5 19c2-4.2 5-7.2 9-9"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
-    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/>'
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/>',
+    chev: '<path d="M6 9.5l6 6 6-6"/>'
   };
 
   function ico(name, color, size, sw) {
@@ -518,6 +521,7 @@
   function quickAddHTML() {
     return '<div class="quick">' +
       '<input id="quick-input" placeholder="Add a task…" autocomplete="off" enterkeyhint="done">' +
+      '<button class="quick-more" data-act="new-task" aria-label="More options">' + ico('chev', 'currentColor', 18, 2.4) + '</button>' +
       '<button class="quick-btn" data-act="quick-add" aria-label="Add">' + ico('plus', '#fff', 18, 2.8) + '</button>' +
     '</div>';
   }
@@ -675,58 +679,223 @@
     return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#b6c9c6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>';
   }
 
+  /* ---------------- month strip ---------------- */
+
+  function capMonth(i) { var m = MONTHS_L[i]; return m.charAt(0).toUpperCase() + m.slice(1); }
+
+  function weekStartOf(iso) {
+    var d = parseISO(iso);
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    return isoOf(d);
+  }
+
+  function hasTasksOn(iso) {
+    return state.tasks.some(function (t) { return !t.done && t.due === iso; });
+  }
+
+  function monthStripHTML() {
+    var t = todayISO();
+    var base = state.upcomingWeek || weekStartOf(t);
+    var focus = state.upcomingFocus || t;
+    var d0 = parseISO(base), d6 = parseISO(addDays(base, 6));
+    var label = capMonth(d0.getMonth()) + ' ' + d0.getFullYear();
+    if (d6.getMonth() !== d0.getMonth()) label += ' \u2013 ' + capMonth(d6.getMonth());
+
+    var cells = '';
+    for (var i = 0; i < 7; i++) {
+      var iso = addDays(base, i);
+      var d = parseISO(iso);
+      var cls = 'ms-day';
+      if (iso === t) cls += ' today';
+      if (iso === focus) cls += ' on';
+      cells += '<button class="' + cls + '" data-day="' + iso + '">' +
+        '<span class="ms-w">' + DAYS[d.getDay()].charAt(0) + '</span>' +
+        '<span class="ms-n">' + d.getDate() + '</span>' +
+        '<i class="ms-dot' + (hasTasksOn(iso) ? ' on' : '') + '"></i>' +
+      '</button>';
+    }
+
+    return '<section class="strip">' +
+      '<div class="strip-head">' +
+        '<div class="strip-label">' + label + '</div>' +
+        '<div class="strip-ctl">' +
+          '<button class="strip-btn" data-act="strip-prev" aria-label="Previous week">' +
+            '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>' +
+          '<button class="strip-btn" data-act="strip-next" aria-label="Next week">' +
+            '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="strip-days">' + cells + '</div>' +
+    '</section>';
+  }
+
+  /* ---------------- upcoming ---------------- */
+
+  function dayAddHTML(iso) {
+    return '<button class="day-add" data-act="add-on" data-day="' + iso + '">' +
+      '<span class="day-add-ico">' + ico('plus', 'currentColor', 14, 2.6) + '</span>Add a task</button>';
+  }
+
   function viewUpcoming() {
     var t = todayISO();
-    var groups = [];
-    for (var i = 1; i <= 21; i++) {
+    var focus = state.upcomingFocus || null;
+    var sections = [];
+    for (var i = 0; i <= 45; i++) {
       var d = addDays(t, i);
       var list = tasksForDate(d);
-      if (list.length) groups.push({ date: d, list: list });
+      if (list.length || d === focus) sections.push({ date: d, list: list });
     }
-    var later = byDue(activeTasks().filter(function (x) { return x.due && diffDays(t, x.due) > 21; }));
-    var nodate = sortTasks(activeTasks().filter(function (x) { return !x.due; }));
+    if (focus && focus > t && !sections.some(function (g) { return g.date === focus; })) {
+      sections.push({ date: focus, list: tasksForDate(focus) });
+      sections.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    }
+    var later = byDue(activeTasks().filter(function (x) { return x.due && diffDays(t, x.due) > 45; }));
+    var undated = activeTasks().filter(function (x) { return !x.due; }).length;
 
-    var html = '<div class="stack">' + quickAddHTML();
-    if (!groups.length && !later.length && !nodate.length) {
-      html += '<section class="card">' + emptyHTML('Nothing upcoming', 'Tasks with a date land here.', true) + '</section>';
+    var html = '<div class="stack">' + monthStripHTML() + quickAddHTML();
+    if (!sections.length && !later.length) {
+      html += '<section class="card">' + emptyHTML('Nothing scheduled', 'Tasks with a date land here.', true) + '</section>';
     }
-    groups.forEach(function (g) {
-      html += '<div class="date-head"><span class="d1">' + dateHeadLabel(g.date) + '</span><span class="d2">' + shortDate(g.date) + '</span></div>' +
-        '<section class="card">' + timelineHTML(g.list, true) + '</section>';
+    sections.forEach(function (g) {
+      html += '<section class="daygroup" id="day-' + g.date + '">' +
+        '<div class="date-head"><span class="d1">' + dateHeadLabel(g.date) + '</span>' +
+        '<span class="d2">' + shortDate(g.date) + '</span></div>' +
+        '<div class="card">' +
+          (g.list.length ? timelineHTML(g.list, true) : '<div class="day-none">Nothing planned</div>') +
+          dayAddHTML(g.date) +
+        '</div></section>';
     });
     if (later.length) {
-      html += '<div class="date-head"><span class="d1">Later</span></div><section class="card">' + timelineHTML(later, true) + '</section>';
+      html += '<div class="date-head" id="day-later"><span class="d1">Later</span><span class="d2">' + later.length + '</span></div>' +
+        '<section class="card">' + timelineHTML(later, true) + '</section>';
     }
-    if (nodate.length) {
-      html += '<div class="date-head"><span class="d1">No date</span><span class="d2">' + nodate.length + '</span></div>' +
-        '<section class="card">' + timelineHTML(nodate) + '</section>';
+    if (undated) {
+      html += '<button class="undated-link" data-view="unplanned">' +
+        '<span>' + undated + ' task' + (undated === 1 ? '' : 's') + ' with no date</span>' +
+        '<span class="undated-go">Unplanned ' + chevron() + '</span></button>';
     }
     return html + '</div>';
   }
 
-  function viewProjects() {
-    var t = todayISO();
-    var inbox = activeTasks().filter(function (x) { return !x.projectId; });
-    var rows = '<div class="proj" data-project="inbox">' +
-      '<div class="proj-ico" style="background:#90a4ae">' + ico('leaf', '#fff', 18, 2) + '</div>' +
-      '<div><div class="proj-name">Inbox</div><div class="proj-sub">' + inbox.length + ' task' + (inbox.length === 1 ? '' : 's') + '</div></div>' +
-      '<div class="proj-right">' + chevron() + '</div></div>';
+  /* ---------------- unplanned ---------------- */
 
-    state.projects.forEach(function (p) {
-      var mine = activeTasks().filter(function (x) { return x.projectId === p.id; });
-      var dueToday = mine.filter(function (x) { return x.due && x.due <= t; }).length;
-      var doneCount = state.tasks.filter(function (x) { return x.projectId === p.id && x.done; }).length;
-      var total = mine.length + doneCount;
-      var pct = total ? Math.round((doneCount / total) * 100) : 0;
-      rows += '<div class="proj" data-project="' + p.id + '">' +
-        '<div class="proj-ico" style="background:' + p.color + '">' + esc(p.name.charAt(0).toUpperCase()) + '</div>' +
-        '<div><div class="proj-name">' + esc(p.name) + '</div>' +
-          '<div class="proj-sub">' + mine.length + ' open' + (dueToday ? ' · ' + dueToday + ' due' : '') + '</div></div>' +
-        '<div class="proj-right"><span class="mini-bar"><i style="width:' + pct + '%;background:' + p.color + '"></i></span>' + chevron() + '</div></div>';
+  function viewUnplanned() {
+    var list = sortTasks(activeTasks().filter(function (x) { return !x.due; }));
+    if (!list.length) {
+      return '<div class="stack"><section class="card">' +
+        emptyHTML('Everything has a date', 'Tasks with no date collect here until you plan them.', false) +
+        '</section></div>';
+    }
+    var groups = [], seen = {};
+    list.forEach(function (x) {
+      var k = x.projectId || 'inbox';
+      if (!seen[k]) { seen[k] = { key: k, list: [] }; groups.push(seen[k]); }
+      seen[k].list.push(x);
+    });
+    groups.sort(function (a, b) {
+      if (a.key === 'inbox') return -1;
+      if (b.key === 'inbox') return 1;
+      return 0;
     });
 
-    return '<div class="stack"><section class="card">' + rows + '</section>' +
-      '<button class="ghost-btn" data-act="new-project" style="margin:0">+ New project</button></div>';
+    var html = '<div class="stack"><div class="hint">No date yet. Open one and give it a day, and it moves to Upcoming.</div>';
+    groups.forEach(function (g) {
+      var name = g.key === 'inbox' ? 'Inbox' : projectName(g.key);
+      var color = g.key === 'inbox' ? '#90a4ae' : projectColor(g.key);
+      html += '<div class="date-head"><span class="d1"><i class="dot" style="background:' + color + ';margin-right:7px"></i>' + esc(name) + '</span>' +
+        '<span class="d2">' + g.list.length + '</span></div>' +
+        '<section class="card">' + timelineHTML(g.list) + '</section>';
+    });
+    return html + '</div>';
+  }
+
+  /* ---------------- browse ---------------- */
+
+  function browRow(opts) {
+    return '<div class="proj" ' + opts.attr + '>' +
+      '<div class="proj-ico" style="background:' + opts.color + '">' + opts.icon + '</div>' +
+      '<div class="proj-main"><div class="proj-name">' + opts.name + '</div>' +
+        (opts.sub ? '<div class="proj-sub">' + opts.sub + '</div>' : '') + '</div>' +
+      '<div class="proj-right">' + (opts.value ? '<span class="proj-val">' + opts.value + '</span>' : '') + chevron() + '</div>' +
+    '</div>';
+  }
+
+  function viewBrowse() {
+    var t = todayISO();
+    var inbox = activeTasks().filter(function (x) { return !x.projectId; });
+    var unplanned = activeTasks().filter(function (x) { return !x.due; }).length;
+    var doneCount = state.tasks.filter(function (x) { return x.done; }).length;
+    var dueToday = activeTasks().filter(function (x) { return x.due && x.due <= t; }).length;
+
+    var h = '<div class="stack">';
+
+    h += '<section class="card">' +
+      browRow({ attr:'data-project="inbox"', color:'#90a4ae', icon:ico('leaf', '#fff', 17, 2), name:'Inbox',
+        sub: inbox.length + ' task' + (inbox.length === 1 ? '' : 's'), value:'' }) +
+      browRow({ attr:'data-view="unplanned"', color:'#fb8c00', icon:ico('clock', '#fff', 17, 2), name:'Unplanned',
+        sub:'No date yet', value: unplanned ? String(unplanned) : '' }) +
+      browRow({ attr:'data-view="done"', color:'#43a047', icon:ico('check', '#fff', 17, 2), name:'Done',
+        sub:'Finished tasks', value: doneCount ? String(doneCount) : '' }) +
+    '</section>';
+
+    h += '<div class="date-head"><span class="d1">Lists</span><span class="d2">' + state.projects.length + '</span></div>';
+    h += '<section class="card">';
+    state.projects.forEach(function (p) {
+      var mine = activeTasks().filter(function (x) { return x.projectId === p.id; });
+      var dt = mine.filter(function (x) { return x.due && x.due <= t; }).length;
+      var doneIn = state.tasks.filter(function (x) { return x.projectId === p.id && x.done; }).length;
+      var total = mine.length + doneIn;
+      var pct = total ? Math.round((doneIn / total) * 100) : 0;
+      h += '<div class="proj" data-project="' + p.id + '">' +
+        '<div class="proj-ico" style="background:' + p.color + '">' + esc(p.name.charAt(0).toUpperCase()) + '</div>' +
+        '<div class="proj-main"><div class="proj-name">' + esc(p.name) + '</div>' +
+          '<div class="proj-sub">' + mine.length + ' open' + (dt ? ' \u00b7 ' + dt + ' due' : '') + '</div></div>' +
+        '<div class="proj-right"><span class="mini-bar"><i style="width:' + pct + '%;background:' + p.color + '"></i></span>' + chevron() + '</div></div>';
+    });
+    h += '<div class="proj" data-act="new-project">' +
+      '<div class="proj-ico add">' + ico('plus', 'currentColor', 18, 2.6) + '</div>' +
+      '<div class="proj-main"><div class="proj-name">New list</div></div></div>';
+    h += '</section>';
+
+    h += '<div class="date-head"><span class="d1">App</span></div>';
+    h += '<section class="card">' +
+      browRow({ attr:'data-act="open-settings"', color:'#1e88e5', icon:ico('leaf', '#fff', 17, 2), name:'Settings',
+        sub:'Theme, reminders, sort, backup', value:'' }) +
+    '</section>';
+
+    if (dueToday) {
+      h += '<div class="hint">' + dueToday + ' task' + (dueToday === 1 ? '' : 's') + ' due today or overdue. They are on the Today tab.</div>';
+    }
+    return h + '</div>';
+  }
+
+  /* ---------------- search ---------------- */
+
+  var searchQ = '';
+
+  function searchBodyHTML() {
+    var q = (searchQ || '').trim();
+    var list = searchResults(q);
+    if (!list.length) {
+      return '<div class="empty" style="padding:34px 18px">' +
+        '<div class="empty-emoji">' + ico('leaf', '#9ecfc8', 30, 1.7) + '</div>' +
+        '<div class="empty-t">' + (q ? 'No match' : 'Nothing here yet') + '</div>' +
+        '<div class="empty-s">' + (q ? 'No task matches \u201c' + esc(q) + '\u201d' : 'Type a word to search every task and note.') + '</div></div>';
+    }
+    return (q ? '' : '<div class="search-cap">Recent and open tasks</div>') +
+      '<section class="card"><div class="timeline single">' + list.map(function (t) { return rowHTML(t); }).join('') + '</div></section>';
+  }
+
+  function viewSearch() {
+    return '<div class="stack">' +
+      '<div class="quick searchbar">' +
+        '<span class="search-ico">' + ico('search', 'currentColor', 18, 2.1) + '</span>' +
+        '<input id="search-input" placeholder="Search tasks and notes" autocomplete="off" enterkeyhint="search" value="' + esc(searchQ) + '">' +
+        '<button class="quick-btn" data-act="search-clear" aria-label="Clear">' +
+          '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>' +
+      '</div>' +
+      '<div id="searchBody">' + searchBodyHTML() + '</div>' +
+    '</div>';
   }
 
   function viewProject(id) {
@@ -783,10 +952,12 @@
     var t = id ? findTask(id) : null;
     draft = t
       ? { id:t.id, title:t.title, notes:t.notes || '', due:t.due || '', time:t.time || '', priority:t.priority,
-          projectId:t.projectId || '', repeat:t.repeat || null,
+          projectId:t.projectId || '', repeat:t.repeat || null, pickOpen:false, calMonth:null,
           subtasks:(t.subtasks || []).map(function (s) { return { id:s.id, title:s.title, done:s.done }; }) }
-      : { id:null, title:'', notes:'', due:(defaults && defaults.due) || '', time:(defaults && defaults.time) || '',
-          priority:3, projectId:(defaults && defaults.projectId) || '', repeat:null, subtasks:[] };
+      : { id:null, title:(defaults && defaults.title) || '', notes:(defaults && defaults.notes) || '',
+          due:(defaults && defaults.due) || '', time:(defaults && defaults.time) || '',
+          priority:(defaults && defaults.priority) || 3, projectId:(defaults && defaults.projectId) || '',
+          repeat:(defaults && defaults.repeat) || null, subtasks:[], pickOpen:false, calMonth:null };
     sheet = { mode:'task' };
     renderSheet(); showSheet();
     setTimeout(function () { var el = document.getElementById('f-title'); if (el) el.focus(); }, 260);
@@ -803,16 +974,76 @@
   function openSheetAbout() { sheet = { mode:'about' }; renderSheet(); showSheet(); }
   function openSheetTheme() { sheet = { mode:'theme' }; renderSheet(); showSheet(); }
   function openSheetSettings() { sheet = { mode:'settings' }; renderSheet(); showSheet(); }
-  function openSheetSearch() { sheet = { mode:'search', q:'' }; renderSheet(); showSheet(); }
 
-  function dueChips() {
-    var t = todayISO(), out = '';
-    [['Today', t], ['Tomorrow', addDays(t, 1)], ['Next week', addDays(t, 7)]].forEach(function (p) {
-      out += '<button class="chip' + (draft.due === p[1] ? ' on' : '') + '" data-due="' + p[1] + '">' + p[0] + '</button>';
+  function quickDueSet() {
+    var t = todayISO();
+    return [['Today', t], ['Tomorrow', addDays(t, 1)], ['Next week', addDays(t, 7)]];
+  }
+
+  function calISO(y, m, d) { return isoOf(new Date(y, m, d)); }
+
+  function calHTML() {
+    var t = todayISO();
+    var mk = draft.calMonth || (draft.due ? draft.due.slice(0, 7) : t.slice(0, 7));
+    var y = +mk.slice(0, 4), m = +mk.slice(5, 7) - 1;
+    var startDow = (new Date(y, m, 1).getDay() + 6) % 7;
+    var daysIn = new Date(y, m + 1, 0).getDate();
+    var prevDays = new Date(y, m, 0).getDate();
+    var cells = '', i, iso;
+
+    for (i = 0; i < startDow; i++) {
+      var pd = prevDays - startDow + 1 + i;
+      cells += '<button class="cal-d out" data-cal="' + calISO(y, m - 1, pd) + '">' + pd + '</button>';
+    }
+    for (i = 1; i <= daysIn; i++) {
+      iso = calISO(y, m, i);
+      cells += '<button class="cal-d' + (draft.due === iso ? ' on' : '') + (iso === t ? ' today' : '') + '" data-cal="' + iso + '">' + i + '</button>';
+    }
+    var used = startDow + daysIn;
+    var tail = (7 - (used % 7)) % 7;
+    for (i = 1; i <= tail; i++) cells += '<button class="cal-d out" data-cal="' + calISO(y, m + 1, i) + '">' + i + '</button>';
+
+    var wk = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(function (x) { return '<span>' + x + '</span>'; }).join('');
+
+    return '<div class="cal">' +
+      '<div class="cal-head">' +
+        '<button class="cal-nav" data-calnav="-1" aria-label="Previous month">' +
+          '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>' +
+        '<div class="cal-title">' + capMonth(m) + ' ' + y + '</div>' +
+        '<button class="cal-nav" data-calnav="1" aria-label="Next month">' +
+          '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>' +
+      '</div>' +
+      '<div class="cal-wk">' + wk + '</div>' +
+      '<div class="cal-grid">' + cells + '</div>' +
+    '</div>';
+  }
+
+  function dueFieldHTML() {
+    var quick = quickDueSet();
+    var out = '<div class="chips">';
+    quick.forEach(function (p) {
+      out += '<button class="chip' + (draft.due === p[1] && !draft.pickOpen ? ' on' : '') + '" data-due="' + p[1] + '">' + p[0] + '</button>';
     });
-    out += '<input class="date-input" type="date" id="f-date" value="' + (draft.due || '') + '">';
+    var custom = draft.due && !quick.some(function (p) { return p[1] === draft.due; });
+    out += '<button class="chip' + ((draft.pickOpen || custom) ? ' on' : '') + '" data-act="cal-toggle">' +
+      (custom && !draft.pickOpen ? esc(shortDate(draft.due)) : 'Pick a date') + '</button>';
     out += '<button class="chip' + (!draft.due ? ' on' : '') + '" data-due="">No date</button>';
+    out += '</div>';
+    if (draft.pickOpen) out += calHTML();
     return out;
+  }
+
+  function refreshDueField() {
+    var el = document.getElementById('dueField');
+    if (el) el.innerHTML = dueFieldHTML();
+  }
+
+  function shiftCal(n) {
+    var mk = draft.calMonth || (draft.due ? draft.due.slice(0, 7) : todayISO().slice(0, 7));
+    var y = +mk.slice(0, 4), m = +mk.slice(5, 7) - 1 + n;
+    var d = new Date(y, m, 1);
+    draft.calMonth = d.getFullYear() + '-' + pad(d.getMonth() + 1);
+    refreshDueField();
   }
 
   function timeChips() {
@@ -877,17 +1108,6 @@
     }).slice(0, 40);
   }
 
-  function searchHTML() {
-    var list = searchResults(sheet.q || '');
-    var body = list.length
-      ? '<div class="timeline single">' + list.map(function (t) { return rowHTML(t); }).join('') + '</div>'
-      : '<div class="step-empty" style="padding:14px 0">No task matches \u201c' + esc((sheet.q || '').trim()) + '\u201d</div>';
-    return '<div class="sheet-title">Search</div>' +
-      '<div class="field"><input id="f-search" placeholder="Search tasks and notes" autocomplete="off" value="' + esc(sheet.q || '') + '"></div>' +
-      '<div id="searchResults">' + body + '</div>' +
-      '<div class="sheet-actions"><button class="btn btn-soft" data-act="close-sheet">Done</button></div>';
-  }
-
   function renderSheet() {
     var el = document.getElementById('sheet');
     if (!sheet) { el.innerHTML = ''; return; }
@@ -896,7 +1116,7 @@
         '<h2 class="sheet-title">' + (draft.id ? 'Edit task' : 'New task') + '</h2>' +
         '<div class="field"><input id="f-title" placeholder="What needs doing?" value="' + esc(draft.title) + '" autocomplete="off"></div>' +
         '<div class="field"><textarea id="f-notes" placeholder="Notes">' + esc(draft.notes) + '</textarea></div>' +
-        '<div class="field"><label>Due</label><div class="chips" id="dueChips">' + dueChips() + '</div></div>' +
+        '<div class="field"><label>Due</label><div id="dueField">' + dueFieldHTML() + '</div></div>' +
         '<div class="field"><label>Time</label><div class="chips" id="timeChips">' + timeChips() + '</div></div>' +
         '<div class="field"><label>Repeat</label><div class="chips" id="repeatChips">' + repeatChips() + '</div></div>' +
         '<div class="field"><label>Priority</label><div class="chips" id="priChips">' + priChips() + '</div></div>' +
@@ -938,8 +1158,6 @@
           '<button class="btn btn-soft" data-act="test-reminder">Send a test</button>' +
           '<button class="btn btn-primary" data-act="close-sheet">Done</button>' +
         '</div>';
-    } else if (sheet.mode === 'search') {
-      el.innerHTML = '<div class="grab"></div>' + searchHTML();
     } else if (sheet.mode === 'theme') {
       var cur = state.theme || 'system';
       el.innerHTML = '<div class="grab"></div><h2 class="sheet-title">Appearance</h2>' +
@@ -953,7 +1171,7 @@
     } else if (sheet.mode === 'about') {
       var open = activeTasks().length, done = state.tasks.filter(function (t) { return t.done; }).length;
       el.innerHTML = '<div class="grab"></div><h2 class="sheet-title">About Tempo</h2>' +
-        '<div class="about-row"><span>Version</span><span>1.4</span></div>' +
+        '<div class="about-row"><span>Version</span><span>' + APP_VERSION + '</span></div>' +
         '<div class="about-row"><span>Tasks</span><span>' + open + ' open · ' + done + ' done</span></div>' +
         '<div class="about-row"><span>Lists</span><span>' + state.projects.length + '</span></div>' +
         '<div class="about-row"><span>Storage</span><span>On this device only</span></div>' +
@@ -1004,15 +1222,25 @@
     var v = currentView();
     var title = 'Today', sub = longDate(todayISO()), back = false, tab = v;
 
-    if (v === 'upcoming') { title = 'Upcoming'; sub = 'The next three weeks'; }
-    else if (v === 'projects') { title = 'Projects'; sub = state.projects.length + ' lists'; }
-    else if (v === 'done') { title = 'Done'; sub = state.tasks.filter(function (t) { return t.done; }).length + ' completed'; }
+    if (v === 'upcoming') { title = 'Upcoming'; sub = 'The next six weeks'; }
+    else if (v === 'browse') { title = 'Browse'; sub = state.projects.length + ' list' + (state.projects.length === 1 ? '' : 's'); }
+    else if (v === 'search') { title = 'Search'; sub = 'Every task and note'; }
+    else if (v === 'unplanned') {
+      title = 'Unplanned';
+      sub = activeTasks().filter(function (t) { return !t.due; }).length + ' with no date';
+      back = true; tab = 'browse';
+    }
+    else if (v === 'done') {
+      title = 'Done';
+      sub = state.tasks.filter(function (t) { return t.done; }).length + ' completed';
+      back = true; tab = 'browse';
+    }
     else if (v.indexOf('project:') === 0) {
       var id = v.slice(8);
       var p = id === 'inbox' ? null : projectOf(id);
       title = p ? p.name : 'Inbox';
       sub = activeTasks().filter(function (t) { return id === 'inbox' ? !t.projectId : t.projectId === id; }).length + ' open';
-      back = true; tab = 'projects';
+      back = true; tab = 'browse';
     }
 
     document.getElementById('screen-title').textContent = title;
@@ -1022,7 +1250,9 @@
     var body;
     if (v === 'today') body = viewToday();
     else if (v === 'upcoming') body = viewUpcoming();
-    else if (v === 'projects') body = viewProjects();
+    else if (v === 'browse') body = viewBrowse();
+    else if (v === 'search') body = viewSearch();
+    else if (v === 'unplanned') body = viewUnplanned();
     else if (v === 'done') body = viewDone();
     else body = viewProject(v.slice(8));
 
@@ -1032,7 +1262,13 @@
     for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('on', tabs[i].getAttribute('data-view') === tab);
   }
 
-  function setView(v) { state.view = v; closeMenu(); render(); window.scrollTo(0, 0); }
+  function setView(v) {
+    state.view = v;
+    if (v === 'upcoming') { state.upcomingWeek = weekStartOf(todayISO()); state.upcomingFocus = null; }
+    closeSettings();
+    render();
+    window.scrollTo(0, 0);
+  }
 
   /* ---------------- task actions ---------------- */
 
@@ -1145,6 +1381,17 @@
 
   function toggleMenu() { openSettings(); }
 
+  function focusDay(iso) {
+    state.upcomingWeek = weekStartOf(iso);
+    state.upcomingFocus = iso;
+    render();
+    var el = document.getElementById('day-' + iso);
+    if (el) {
+      var top = el.getBoundingClientRect().top + (window.pageYOffset || 0) - 104;
+      window.scrollTo({ top: top < 0 ? 0 : top, behavior: 'smooth' });
+    }
+  }
+
   /* ---------------- events ---------------- */
 
   document.addEventListener('click', function (e) {
@@ -1159,6 +1406,9 @@
     if ((v = el.getAttribute('data-step-tick'))) { var st = draft.subtasks[+v]; if (st) { st.done = !st.done; renderSheet(); } return; }
     if ((v = el.getAttribute('data-step-del'))) { draft.subtasks.splice(+v, 1); renderSheet(); return; }
     if ((v = el.getAttribute('data-edit'))) { openSheetTask(v); return; }
+    if ((v = el.getAttribute('data-day')) && !el.hasAttribute('data-act')) { focusDay(v); return; }
+    if ((v = el.getAttribute('data-cal'))) { draft.due = v; draft.pickOpen = false; refreshDueField(); return; }
+    if ((v = el.getAttribute('data-calnav'))) { shiftCal(+v); return; }
     if ((v = el.getAttribute('data-project'))) { setView('project:' + v); return; }
     if ((v = el.getAttribute('data-color'))) { draft.color = v; renderSheet(); return; }
     if ((v = el.getAttribute('data-theme-opt'))) { setTheme(v); renderSheet(); return; }
@@ -1172,7 +1422,7 @@
       setTimeout(function () { if (sheet && sheet.mode === 'settings') renderSheet(); }, 900);
       return;
     }
-    if (el.hasAttribute('data-due')) { draft.due = el.getAttribute('data-due'); document.getElementById('dueChips').innerHTML = dueChips(); return; }
+    if (el.hasAttribute('data-due')) { draft.due = el.getAttribute('data-due'); draft.pickOpen = false; refreshDueField(); return; }
     if (el.hasAttribute('data-time')) { draft.time = el.getAttribute('data-time'); document.getElementById('timeChips').innerHTML = timeChips(); return; }
     if (el.hasAttribute('data-repeat')) { draft.repeat = el.getAttribute('data-repeat') || null; document.getElementById('repeatChips').innerHTML = repeatChips(); return; }
     if (el.hasAttribute('data-pri')) { draft.priority = +el.getAttribute('data-pri'); document.getElementById('priChips').innerHTML = priChips(); return; }
@@ -1185,8 +1435,17 @@
       else if (qi) qi.focus();
     } else if (act === 'new-task') {
       var d = {};
-      if (currentView() === 'today') d.due = todayISO();
-      if (currentView().indexOf('project:') === 0) {
+      var qi2 = document.getElementById('quick-input');
+      if (qi2 && qi2.value.trim()) {
+        var pq = parseQuick(qi2.value);
+        d.title = pq.title; d.due = pq.due || ''; d.time = pq.time || '';
+        d.priority = pq.priority; d.repeat = pq.repeat || null; d.projectId = pq.projectId || '';
+      }
+      if (!d.due) {
+        if (currentView() === 'today') d.due = todayISO();
+        else if (currentView() === 'upcoming') d.due = state.upcomingFocus || '';
+      }
+      if (currentView().indexOf('project:') === 0 && !d.projectId) {
         var pid = currentView().slice(8);
         d.projectId = pid === 'inbox' ? '' : pid;
       }
@@ -1214,6 +1473,28 @@
         var again = document.getElementById('f-step');
         if (again) again.focus();
       }
+    } else if (act === 'strip-prev' || act === 'strip-next') {
+      var base = state.upcomingWeek || weekStartOf(todayISO());
+      state.upcomingWeek = addDays(base, act === 'strip-next' ? 7 : -7);
+      state.upcomingFocus = null;
+      render(); window.scrollTo(0, 0);
+    } else if (act === 'strip-today') {
+      state.upcomingWeek = weekStartOf(todayISO());
+      state.upcomingFocus = todayISO();
+      render(); window.scrollTo(0, 0);
+    } else if (act === 'add-on') {
+      openSheetTask(null, { due: el.getAttribute('data-day') });
+    } else if (act === 'cal-toggle') {
+      draft.pickOpen = !draft.pickOpen;
+      draft.calMonth = draft.due ? draft.due.slice(0, 7) : todayISO().slice(0, 7);
+      refreshDueField();
+    } else if (act === 'open-settings') { openSettings();
+    } else if (act === 'search-clear') {
+      searchQ = '';
+      var si0 = document.getElementById('search-input');
+      if (si0) { si0.value = ''; si0.focus(); }
+      var sb0 = document.getElementById('searchBody');
+      if (sb0) sb0.innerHTML = searchBodyHTML();
     } else if (act === 'save-task') saveTaskFromSheet();
     else if (act === 'delete-task') deleteTaskFromSheet();
     else if (act === 'close-sheet') closeSheet();
@@ -1241,25 +1522,20 @@
 
   document.addEventListener('input', function (e) {
     var id = e.target.id;
-    if (id === 'f-date') { draft.due = e.target.value; document.getElementById('dueChips').innerHTML = dueChips(); }
-    if (id === 'f-time') { draft.time = e.target.value; document.getElementById('timeChips').innerHTML = timeChips(); }
-    if (id === 'f-search') {
-      sheet.q = e.target.value;
-      var box = document.getElementById('searchResults');
-      if (box) {
-        var list = searchResults(sheet.q);
-        box.innerHTML = list.length
-          ? '<div class="timeline single">' + list.map(function (t) { return rowHTML(t); }).join('') + '</div>'
-          : '<div class="step-empty" style="padding:14px 0">No task matches \u201c' + esc(sheet.q.trim()) + '\u201d</div>';
-      }
+    if (id === 'search-input') {
+      searchQ = e.target.value;
+      var sb = document.getElementById('searchBody');
+      if (sb) sb.innerHTML = searchBodyHTML();
       return;
     }
+    if (id === 'f-time') { draft.time = e.target.value; document.getElementById('timeChips').innerHTML = timeChips(); }
     var se = e.target.getAttribute && e.target.getAttribute('data-step-edit');
     if (se != null && draft.subtasks[+se]) draft.subtasks[+se].title = e.target.value;
   });
 
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter') return;
+    if (e.target.id === 'search-input') { e.preventDefault(); e.target.blur(); return; }
     if (e.target.id === 'quick-input') { e.preventDefault(); addFromQuick(e.target.value); e.target.value = ''; e.target.blur(); }
     else if (e.target.id === 'f-title') { e.preventDefault(); saveTaskFromSheet(); }
     else if (e.target.id === 'f-step') { e.preventDefault(); var b = document.querySelector('[data-act="add-step"]'); if (b) b.click(); }
@@ -1273,22 +1549,29 @@
   });
 
   document.getElementById('scrim').addEventListener('click', closeSheet);
-  document.getElementById('setBtn').addEventListener('click', function (e) { e.stopPropagation(); openSettings(); });
-  document.getElementById('searchBtn').addEventListener('click', function (e) { e.stopPropagation(); openSheetSearch(); });
   document.getElementById('settingsBack').addEventListener('click', function () { closeSettings(); });
-  document.getElementById('backBtn').addEventListener('click', function () { setView('projects'); });
+  document.getElementById('backBtn').addEventListener('click', function () {
+    var v = currentView();
+    if (v.indexOf('project:') === 0 || v === 'unplanned' || v === 'done') setView('browse');
+    else setView('today');
+  });
 
   window.tempoHandleBack = function () {
     if (confirmCb) { closeConfirm(); return true; }
     if (menuOpen) { closeMenu(); return true; }
     if (sheet) { closeSheet(); return true; }
     var v = currentView();
-    if (v.indexOf('project:') === 0) { setView('projects'); return true; }
+    if (v.indexOf('project:') === 0 || v === 'unplanned' || v === 'done') { setView('browse'); return true; }
     if (v !== 'today') { setView('today'); return true; }
     return false;
   };
 
-  window.TempoTest = { parseQuick: parseQuick, fmtTime: fmtTime };
+  window.TempoTest = {
+    parseQuick: parseQuick, fmtTime: fmtTime, nextDue: nextDue, addDays: addDays, diffDays: diffDays,
+    dueLabel: dueLabel, weekStartOf: weekStartOf, shortDate: shortDate, isoOf: isoOf, todayISO: todayISO,
+    parseISO: parseISO, tasksForDate: tasksForDate, sortTasks: sortTasks, overdueTasks: overdueTasks,
+    activeTasks: activeTasks, state: function () { return state; }, save: save, render: render
+  };
 
   /* ---------------- boot ---------------- */
 

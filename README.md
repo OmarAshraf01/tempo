@@ -4,8 +4,11 @@ A small, colourful task app for Android. English only, local only: no account, n
 
 ## What it does
 
-- Today, Upcoming, Projects and Done views.
-- Quick add that understands plain English: "Dentist Friday at 4pm", "Water plants every day", "Pay rent 1 month", "Call mom at 5pm".
+- Four tabs: Today, Upcoming, Browse, Search.
+- Upcoming is an agenda with a month strip at the top. Tap a day to jump to it, tap "+ Add a task" under any day to add straight to that date.
+- Browse holds Inbox, Unplanned (tasks with no date), Done, every list, and Settings.
+- A calendar picker in the task sheet, so any date is two taps away.
+- Quick add that understands plain English: "Dentist Friday at 4pm", "Water plants every day", "Pay rent 1 month", "Call mom at 5pm". The arrow next to the field opens the full sheet with the typed words already parsed.
 - Steps inside a task, priorities, lists with colours.
 - Repeating tasks: daily, weekly, monthly. Completing one creates the next with its steps reset.
 - Native reminders: an exact alarm per dated task, a notification at the due time, tap to open that task.
@@ -20,6 +23,15 @@ The UI is HTML, CSS and JavaScript in `assets/`, shown in a WebView. The native 
     ./build.sh <versionCode> <versionName> <output.apk>
 
 It needs an Android SDK (build-tools and a platform android.jar) and a JDK 17. Paths are read from `$HOME/sdk` and `$HOME/jdk`; adjust `build.sh` for your setup. Signing uses `tempo-release.jks`, which is not in this repository.
+
+## Tests
+
+Two suites run the real app in Chrome against the real `assets/`:
+
+    node tools/test.js        # 69 checks: parsing, dates, repeats, filters, views, persistence, import
+    node tools/tap-test.js    # 58 controls tapped at real touch coordinates, each with an expected result
+
+Both need `puppeteer-core` and a Chrome binary; `tools/harness.js` serves `assets/` on port 8765 and seeds a store.
 
 ## Permissions
 
