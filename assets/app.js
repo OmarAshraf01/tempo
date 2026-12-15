@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'tempo.v1';
-  var APP_VERSION = '1.5';
+  var APP_VERSION = '1.6';
 
   var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   var MONTHS_L = ['january','february','march','april','may','june','july','august','september','october','november','december'];
@@ -18,6 +18,23 @@
   /* ---------------- storage ---------------- */
 
   function uid() { return 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+  // Every attribute the tap handler understands. One list: the walker below and nothing else.
+  var HANDLED = ['data-act', 'data-toggle', 'data-edit', 'data-step', 'data-step-del', 'data-step-tick',
+    'data-project', 'data-view', 'data-due', 'data-time', 'data-pri', 'data-proj', 'data-color',
+    'data-theme-opt', 'data-set', 'data-repeat'];
+
+  function handlerFor(node) {
+    var el = node;
+    while (el && el.nodeType === 1) {
+      for (var i = 0; i < HANDLED.length; i++) {
+        if (el.hasAttribute(HANDLED[i])) return el;
+      }
+      if (el.id === 'app' || el === document.body) return null;
+      el = el.parentElement;
+    }
+    return null;
+  }
 
   function seed() {
     var t = todayISO();
@@ -607,6 +624,10 @@
     toast('Import works in the installed app');
   }
 
+  window.addEventListener('error', function (e) {
+    try { toast('Something went wrong: ' + (e.message || 'unknown')); } catch (x) {}
+  });
+
   window.tempoImport = function (json) {
     try {
       var s2 = JSON.parse(json);
@@ -621,6 +642,7 @@
   };
 
   function openSettings() {
+    closeSheet(); // a sheet and its scrim must never sit over the settings screen
     document.getElementById('settings-body').innerHTML = settingsHTML();
     document.getElementById('settings').classList.add('on');
   }
@@ -1126,7 +1148,7 @@
   /* ---------------- events ---------------- */
 
   document.addEventListener('click', function (e) {
-    var el = e.target.closest ? e.target.closest('[data-act],[data-toggle],[data-edit],[data-step],[data-step-del],[data-step-tick],[data-project],[data-view],[data-due],[data-time],[data-pri],[data-proj],[data-color]') : null;
+    var el = handlerFor(e.target);
     if (!el) return;
 
 
@@ -1209,9 +1231,9 @@
       closeMenu();
       state.tasks = state.tasks.filter(function (t) { return !t.sample; });
       save(); render(); toast('Example tasks removed');
-    } else if (act === 'about') { closeMenu(); openSheetAbout(); }
-    else if (act === 'appearance') { closeMenu(); openSheetTheme(); }
-    else if (act === 'reminders') { closeMenu(); openSheetSettings(); }
+    } else if (act === 'about') { openSheetAbout(); }
+    else if (act === 'appearance') { openSheetTheme(); }
+    else if (act === 'reminders') { openSheetSettings(); }
     else if (act === 'test-reminder') {
       try { if (window.TempoHost && window.TempoHost.testReminder) { window.TempoHost.testReminder(); toast('Test reminder sent'); } else { toast('Only works in the installed app'); } } catch (e) {}
     }
