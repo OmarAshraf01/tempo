@@ -52,12 +52,30 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        CrashHandler.install(this);
+        try {
+            start(saved);
+        } catch (Throwable t) {
+            // Never bounce back to the home screen with nothing to show: put the trace on screen.
+            CrashHandler.show(this, CrashHandler.write(this, t, "failed to start"), effectiveDark());
+        }
+    }
+
+    private void start(Bundle saved) {
+        // Set before anything can fail: if this launch dies (even natively), the next one knows.
+        CrashHandler.setCrashFlag(this);
         Reminders.ensureChannel(this);
 
         boolean dark = effectiveDark();
         applySystemBars(dark);
 
-        web = new WebView(this);
+        try {
+            web = new WebView(this);
+        } catch (Throwable t) {
+            // Some phones ship without Android System WebView; the app has no screen to draw then.
+            CrashHandler.showNoWebView(this, dark, t);
+            return;
+        }
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -117,6 +135,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 pageReady = true;
+                CrashHandler.clearCrashFlag(MainActivity.this);
                 pushInsets();
                 if (pendingTaskId != null) {
                     openTaskInPage(pendingTaskId);
@@ -125,6 +144,11 @@ public class MainActivity extends Activity {
             }
         });
 
+        // If the last launch died before painting, draw the WebView in software this time:
+        // a GPU path that crashes one driver should not lock the app out for good.
+        if (CrashHandler.hadCrash(this)) {
+            web.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        }
         setContentView(web);
         applyInsets();
 
