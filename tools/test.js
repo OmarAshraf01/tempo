@@ -14,9 +14,9 @@ const SEED=`(()=>{
   const P=[{id:'p_work',name:'Work',color:'#1e88e5'},{id:'p_home',name:'Home',color:'#fb8c00'}];
   const tasks=[
     mk({id:'a1',title:'Overdue thing',due:add(-2),priority:1,projectId:'p_work'}),
-    mk({id:'a2',title:'Today thing',due:T,time:'09:00',priority:2,projectId:'p_home'}),
-    mk({id:'a3',title:'Tomorrow thing',due:add(1),priority:3,projectId:'p_work'}),
-    mk({id:'a4',title:'Undated inbox',projectId:null}),
+    mk({id:'a2',title:'Today thing',due:T,time:'09:00',priority:2,projectId:'p_home',labels:['errand','home']}),
+    mk({id:'a3',title:'Tomorrow thing',due:add(1),priority:3,projectId:'p_work',labels:['errand']}),
+    mk({id:'a4',title:'Undated inbox',projectId:null,labels:['errand']}),
     mk({id:'a5',title:'Undated home',projectId:'p_home'}),
     mk({id:'a6',title:'Daily standup',due:T,time:'08:00',repeat:'daily',projectId:'p_work'})
   ];
@@ -219,6 +219,54 @@ const SEED=`(()=>{
   await wait(250);
   eq('persistence: tasks survive a reload',await ev(()=>window.TempoTest.state().tasks.length),snapshot);
   ok('persistence: the picked-date task is still there',await ev(()=>window.TempoTest.state().tasks.some(t=>t.title==='calendar picked')));
+
+  /* ---------- labels ---------- */
+  await ev(()=>document.querySelector('.tab[data-view="browse"]').click());
+  await wait(150);
+  eq('labels: browse lists every label',await ev(()=>[...document.querySelectorAll('[data-label-view] .proj-name')].map(x=>x.textContent)),['errand']);
+  eq('labels: the count is open tasks only',await ev(()=>document.querySelector('[data-label-view="errand"] .proj-sub').textContent),'2 open');
+  await ev(()=>document.querySelector('[data-label-view="errand"]').click());
+  await wait(200);
+  eq('labels: the label view shows its tasks',await ev(()=>[...document.querySelectorAll('#view .tl-title')].map(x=>x.textContent)),['Tomorrow thing','Undated inbox','Today thing']);
+  ok('labels: the finished one is marked done',await ev(()=>{const r=[...document.querySelectorAll('#view .tl-row')].filter(x=>x.textContent.indexOf('Today thing')>=0)[0];return !!(r&&r.classList.contains('done'));}));
+  eq('labels: title carries the label',await ev(()=>document.getElementById('screen-title').textContent),'#errand');
+  await ev(()=>document.querySelector('#backBtn').click());
+  await wait(200);
+  eq('labels: back returns to Browse',await ev(()=>document.getElementById('screen-title').textContent),'Browse');
+
+  /* ---------- label parsing ---------- */
+  r=await Q('call the bank @errand');
+  eq('parse: @label is read',r.labels,['errand']);
+  eq('parse: @label leaves the title',r.title,'Call the bank');
+
+  /* ---------- sheet labels ---------- */
+  await ev(()=>document.querySelector('.tab[data-view="today"]').click());
+  await wait(150);
+  await ev(()=>document.querySelector('[data-edit="a2"]').click());
+  await wait(300);
+  eq('sheet: labels load on an existing task',await ev(()=>[...document.querySelectorAll('#labelField .chip.on')].map(x=>x.textContent)),['#errand','#home']);
+  await ev(()=>document.querySelector('[data-label="errand"]').click());
+  await wait(150);
+  eq('sheet: tapping a label removes it',await ev(()=>[...document.querySelectorAll('#labelField .chip.on')].map(x=>x.textContent)),['#home']);
+  await ev(()=>{document.getElementById('f-label').value='urgent';document.querySelector('[data-act="add-label"]').click();});
+  await wait(150);
+  ok('sheet: a new label is added',await ev(()=>[...document.querySelectorAll('#labelField .chip')].some(x=>x.textContent==='#urgent')));
+  await ev(()=>document.querySelector('[data-act="save-task"]').click());
+  await wait(250);
+  eq('sheet: labels saved on the task',await ev(()=>window.TempoTest.state().tasks.filter(t=>t.id==='a2')[0].labels),['home','urgent']);
+
+  /* ---------- stats ---------- */
+  await ev(()=>document.querySelector('.tab[data-view="browse"]').click());
+  await wait(150);
+  await ev(()=>document.querySelector('[data-act="open-stats"]').click());
+  await wait(250);
+  eq('stats: title',await ev(()=>document.getElementById('screen-title').textContent),'Stats');
+  eq('stats: fourteen bars',await ev(()=>document.querySelectorAll('.bar-col').length),14);
+  eq('stats: all-time matches the store',await ev(()=>{const s=window.TempoTest.state();return document.querySelectorAll('.stat b')[3].textContent;}),String(await ev(()=>window.TempoTest.state().tasks.filter(t=>t.done).length)));
+  ok('stats: a bar per list',await ev(()=>document.querySelectorAll('.stat-row').length>=3));
+  await ev(()=>document.querySelector('#backBtn').click());
+  await wait(200);
+  eq('stats: back returns to Browse',await ev(()=>document.getElementById('screen-title').textContent),'Browse');
 
   /* ---------- import ---------- */
   await ev(()=>window.tempoImport(JSON.stringify({version:2,projects:[{id:'p_x',name:'X',color:'#00897b'}],tasks:[{id:'z1',title:'imported',due:null,time:null,priority:3,projectId:'p_x',done:false,createdAt:1,completedAt:null,subtasks:[]}],tipDismissed:true,theme:'light'})));

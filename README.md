@@ -4,12 +4,14 @@ A small, colourful task app for Android. English only, local only: no account, n
 
 ## What it does
 
+- A white theme by default: white surfaces, near-black text, teal kept for accents. Dark is an option in Settings.
 - Four tabs: Today, Upcoming, Browse, Search.
 - Upcoming is an agenda with a month strip at the top. Tap a day to jump to it, tap "+ Add a task" under any day to add straight to that date.
 - Browse holds Inbox, Unplanned (tasks with no date), Done, every list, and Settings.
 - A calendar picker in the task sheet, so any date is two taps away.
 - Quick add that understands plain English: "Dentist Friday at 4pm", "Water plants every day", "Pay rent 1 month", "Call mom at 5pm". The arrow next to the field opens the full sheet with the typed words already parsed.
-- Steps inside a task, priorities, lists with colours.
+- Steps inside a task, priorities, lists with colours, and labels: `@errand` in quick add, chips in the task sheet, one row per label in Browse, and a view per label.
+- Stats: today, this week, a day streak and all time, a bar per day for the last two weeks, and finished-versus-open per list.
 - Repeating tasks: daily, weekly, monthly. Completing one creates the next with its steps reset.
 - Native reminders: an exact alarm per dated task, a notification at the due time, tap to open that task.
 - A native Today widget: priority-coloured rows, tap the circle to complete, tap a row to open the task.
@@ -28,8 +30,8 @@ It needs an Android SDK (build-tools and a platform android.jar) and a JDK 17. P
 
 Two suites run the real app in Chrome against the real `assets/`:
 
-    node tools/test.js        # 69 checks: parsing, dates, repeats, filters, views, persistence, import
-    node tools/tap-test.js    # 58 controls tapped at real touch coordinates, each with an expected result
+    node tools/test.js        # 86 checks: parsing, dates, repeats, filters, views, persistence, import
+    node tools/tap-test.js    # 65 controls tapped at real touch coordinates, each with an expected result
 
 Both need `puppeteer-core` and a Chrome binary; `tools/harness.js` serves `assets/` on port 8765 and seeds a store.
 

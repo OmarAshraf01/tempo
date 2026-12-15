@@ -3,7 +3,7 @@
   'use strict';
 
   var KEY = 'tempo.v1';
-  var APP_VERSION = '1.7';
+  var APP_VERSION = '1.8';
 
   var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   var MONTHS_L = ['january','february','march','april','may','june','july','august','september','october','november','december'];
@@ -22,7 +22,8 @@
   // Every attribute the tap handler understands. One list: the walker below and nothing else.
   var HANDLED = ['data-act', 'data-toggle', 'data-edit', 'data-step', 'data-step-del', 'data-step-tick',
     'data-project', 'data-view', 'data-due', 'data-time', 'data-pri', 'data-proj', 'data-color',
-    'data-theme-opt', 'data-set', 'data-repeat', 'data-day', 'data-cal', 'data-calnav'];
+    'data-theme-opt', 'data-set', 'data-repeat', 'data-day', 'data-cal', 'data-calnav',
+    'data-label', 'data-label-view'];
 
   function handlerFor(node) {
     var el = node;
@@ -45,7 +46,7 @@
       version: 2,
       projects: [work, home, study],
       tasks: [
-        { id: uid(), title:'Morning routine', notes:'', due:t, time:'07:00', priority:2, projectId:home.id, done:false, createdAt:Date.now(), completedAt:null, sample:true,
+        { id: uid(), title:'Morning routine', notes:'', due:t, time:'07:00', priority:2, projectId:home.id, done:false, createdAt:Date.now(), completedAt:null, sample:true, labels:['routine'],
           subtasks:[ {id:uid(),title:'Stretch',done:false}, {id:uid(),title:'Make coffee',done:false}, {id:uid(),title:'Plan the day',done:false} ] },
         { id: uid(), title:'Reply to the two open emails', notes:'', due:t, time:null, priority:1, projectId:work.id, done:false, createdAt:Date.now(), completedAt:null, sample:true, subtasks:[] },
         { id: uid(), title:'Read 10 pages', notes:'', due:addDays(t,1), time:'21:00', priority:3, projectId:study.id, done:false, createdAt:Date.now(), completedAt:null, sample:true, subtasks:[] }
@@ -57,6 +58,8 @@
 
   function normalise(t) {
     if (!t.subtasks) t.subtasks = [];
+    if (!t.labels || !t.labels.length) t.labels = [];
+    else t.labels = t.labels.filter(function (x, i, a) { return x && a.indexOf(x) === i; }).slice(0, 6);
     if (t.time === undefined) t.time = null;
     if (t.notes === undefined) t.notes = '';
     if (t.repeat === undefined) t.repeat = null;
@@ -209,6 +212,24 @@
   function projectColor(id) { var p = projectOf(id); return p ? p.color : '#90a4ae'; }
   function projectName(id) { var p = projectOf(id); return p ? p.name : 'Inbox'; }
   function activeTasks() { return state.tasks.filter(function (t) { return !t.done; }); }
+
+  function labelColor(name) {
+    var h = 0;
+    for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 9973;
+    return PALETTE[h % PALETTE.length];
+  }
+
+  function allLabels() {
+    var map = {}, out = [];
+    state.tasks.forEach(function (t) {
+      if (t.done) return;
+      (t.labels || []).forEach(function (l) {
+        if (!map[l]) { map[l] = 0; out.push(l); }
+        map[l]++;
+      });
+    });
+    return out.sort().map(function (l) { return { name: l, count: map[l] }; });
+  }
   function findTask(id) { for (var i = 0; i < state.tasks.length; i++) if (state.tasks[i].id === id) return state.tasks[i]; return null; }
 
   function sortTasks(list) {
@@ -276,7 +297,7 @@
   /* ---------------- quick add parsing ---------------- */
 
   function parseQuick(text) {
-    var out = { title: '', due: null, time: null, priority: 3, projectId: null, notes: [] };
+    var out = { title: '', due: null, time: null, priority: 3, projectId: null, notes: [], labels: [] };
     var s = ' ' + text + ' ';
 
     function take(re, fn) {
@@ -296,6 +317,14 @@
       }
       s += ' #' + m[1];
     });
+
+    // labels
+    var labRe = /(?:^|\s)@([A-Za-z][\w-]*)/;
+    while (labRe.test(s)) {
+      var lm = s.match(labRe);
+      out.labels.push(lm[1].toLowerCase());
+      s = s.replace(lm[0], ' ');
+    }
 
     // priority
     take(/(?:^|\s)(p[1-4])(?=\s|$)/i, function (m) { out.priority = +m[1].charAt(1); });
@@ -426,7 +455,7 @@
     state.tasks.push({
       id: uid(), title: p.title, notes: '', due: due, time: p.time, priority: p.priority,
       projectId: projectId, done: false, createdAt: Date.now(), completedAt: null, subtasks: [],
-      repeat: p.repeat || null
+      repeat: p.repeat || null, labels: p.labels || []
     });
     save();
     render();
@@ -482,6 +511,10 @@
     }
     if (t.projectId) meta.push('<span class="mt"><i class="dot" style="background:' + projectColor(t.projectId) + '"></i>' + esc(projectName(t.projectId)) + '</span>');
     if (t.repeat) meta.push('<span class="mt">↻ ' + repeatLabel(t.repeat) + '</span>');
+    (t.labels || []).slice(0, 2).forEach(function (l) {
+      meta.push('<span class="mt lbl" style="color:' + labelColor(l) + '">#' + esc(l) + '</span>');
+    });
+    if ((t.labels || []).length > 2) meta.push('<span class="mt">+' + (t.labels.length - 2) + '</span>');
     var sc = stepCount(t);
     if (sc.total) meta.push('<span class="mt">' + sc.done + '/' + sc.total + ' steps</span>');
 
@@ -857,8 +890,25 @@
       '<div class="proj-main"><div class="proj-name">New list</div></div></div>';
     h += '</section>';
 
+    var labs = allLabels();
+    if (labs.length) {
+      h += '<div class="date-head"><span class="d1">Labels</span><span class="d2">' + labs.length + '</span></div>';
+      h += '<section class="card">';
+      labs.forEach(function (l) {
+        var c = labelColor(l.name);
+        h += '<div class="proj" data-label-view="' + esc(l.name) + '">' +
+          '<div class="proj-ico" style="background:' + c + '1f;color:' + c + ';font-size:15px;font-weight:800">#</div>' +
+          '<div class="proj-main"><div class="proj-name">' + esc(l.name) + '</div>' +
+            '<div class="proj-sub">' + l.count + ' open</div></div>' +
+          '<div class="proj-right">' + chevron() + '</div></div>';
+      });
+      h += '</section>';
+    }
+
     h += '<div class="date-head"><span class="d1">App</span></div>';
     h += '<section class="card">' +
+      browRow({ attr:'data-act="open-stats"', color:'#8e24aa', icon:ico('check', '#fff', 17, 2), name:'Stats',
+        sub:'What you finished', value:'' }) +
       browRow({ attr:'data-act="open-settings"', color:'#1e88e5', icon:ico('leaf', '#fff', 17, 2), name:'Settings',
         sub:'Theme, reminders, sort, backup', value:'' }) +
     '</section>';
@@ -867,6 +917,103 @@
       h += '<div class="hint">' + dueToday + ' task' + (dueToday === 1 ? '' : 's') + ' due today or overdue. They are on the Today tab.</div>';
     }
     return h + '</div>';
+  }
+
+  /* ---------------- label ---------------- */
+
+  function viewLabel(name) {
+    var list = sortTasks(activeTasks().filter(function (x) { return (x.labels || []).indexOf(name) >= 0; }));
+    var doneList = state.tasks.filter(function (x) { return x.done && (x.labels || []).indexOf(name) >= 0; })
+      .sort(function (a, b) { return (b.completedAt || 0) - (a.completedAt || 0); });
+    var c = labelColor(name);
+    var html = '<div class="stack">';
+    html += '<section class="proj-banner">' +
+      '<div class="pb-num">' + list.length + '<span> open</span></div>' +
+      '<div class="pb-sub"><i class="dot" style="background:' + c + '"></i>#' + esc(name) + ' · ' + doneList.length + ' done</div></section>';
+    html += '<section class="card">' +
+      (list.length ? timelineHTML(list) : emptyHTML('Nothing open with this label', 'Add #' + esc(name) + ' to a task and it shows up here.', false)) +
+      '</section>';
+    if (doneList.length) {
+      html += '<div class="date-head"><span class="d1">Completed</span><span class="d2">' + doneList.length + '</span></div>' +
+        '<section class="card">' + timelineHTML(doneList.slice(0, 20)) + '</section>';
+    }
+    return html + '</div>';
+  }
+
+  /* ---------------- stats ---------------- */
+
+  function dayKey(ts) { return isoOf(new Date(ts)); }
+
+  function streakDays() {
+    var n = 0, d = todayISO();
+    if (!doneOn(d).length) d = addDays(d, -1);
+    while (doneOn(d).length) { n++; d = addDays(d, -1); }
+    return n;
+  }
+
+  function viewStats() {
+    var t = todayISO();
+    var all = state.tasks.filter(function (x) { return x.done && x.completedAt; });
+    var counts = {};
+    all.forEach(function (x) { var k = dayKey(x.completedAt); counts[k] = (counts[k] || 0) + 1; });
+
+    var days = [], max = 1;
+    for (var i = 13; i >= 0; i--) {
+      var d = addDays(t, -i);
+      var n = counts[d] || 0;
+      if (n > max) max = n;
+      days.push({ date: d, n: n, dow: parseISO(d).getDay() });
+    }
+    var last14 = days.reduce(function (a, b) { return a + b.n; }, 0);
+    var week = 0;
+    var wk = weekStartISO();
+    all.forEach(function (x) { if (dayKey(x.completedAt) >= wk) week++; });
+
+    var bars = days.map(function (d) {
+      var h = Math.round((d.n / max) * 62);
+      var isToday = d.date === t;
+      return '<div class="bar-col">' +
+        '<div class="bar-val">' + (d.n ? d.n : '') + '</div>' +
+        '<div class="bar' + (isToday ? ' now' : '') + '" style="height:' + (d.n ? Math.max(h, 4) : 3) + 'px"></div>' +
+        '<div class="bar-dow">' + DAYS[d.dow].charAt(0) + '</div>' +
+      '</div>';
+    }).join('');
+
+    var perList = state.projects.map(function (p) {
+      var open = activeTasks().filter(function (x) { return x.projectId === p.id; }).length;
+      var done = state.tasks.filter(function (x) { return x.projectId === p.id && x.done; }).length;
+      return { name: p.name, color: p.color, open: open, done: done, total: open + done };
+    }).concat([{ name: 'Inbox', color: '#90a4ae',
+      open: activeTasks().filter(function (x) { return !x.projectId; }).length,
+      done: state.tasks.filter(function (x) { return !x.projectId && x.done; }).length }]);
+    perList.forEach(function (p) { p.total = p.open + p.done; });
+
+    var html = '<div class="stack">' +
+      '<section class="stats">' +
+        '<div class="stat"><b>' + doneOn(t).length + '</b><span>today</span></div>' +
+        '<div class="stat"><b>' + week + '</b><span>this week</span></div>' +
+        '<div class="stat"><b>' + streakDays() + '</b><span>day streak</span></div>' +
+        '<div class="stat"><b>' + all.length + '</b><span>all time</span></div>' +
+      '</section>';
+
+    html += '<div class="date-head"><span class="d1">Last 14 days</span><span class="d2">' + last14 + ' done</span></div>' +
+      '<section class="card"><div class="chart">' + bars + '</div></section>';
+
+    html += '<div class="date-head"><span class="d1">By list</span></div><section class="card">';
+    perList.forEach(function (p) {
+      var pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+      html += '<div class="stat-row">' +
+        '<div class="stat-lab"><i class="dot" style="background:' + p.color + '"></i>' + esc(p.name) + '</div>' +
+        '<div class="stat-bar"><i style="width:' + pct + '%;background:' + p.color + '"></i></div>' +
+        '<div class="stat-num">' + p.done + '/' + p.total + '</div>' +
+      '</div>';
+    });
+    html += '</section>';
+
+    if (!all.length) {
+      html += '<div class="hint">Nothing finished yet. Tap the circle next to a task and this page starts filling in.</div>';
+    }
+    return html + '</div>';
   }
 
   /* ---------------- search ---------------- */
@@ -909,10 +1056,10 @@
     var pct = totalAll ? Math.round((doneList.length / totalAll) * 100) : 0;
 
     var html = '<div class="stack">';
-    html += '<section class="proj-banner" style="background:linear-gradient(135deg,' + color + ',' + color + 'cc)">' +
+    html += '<section class="proj-banner">' +
       '<div class="pb-num">' + list.length + '<span> open</span></div>' +
-      '<div class="pb-sub">' + doneList.length + ' done · ' + pct + '% complete</div>' +
-      '<div class="pb-bar"><i style="width:' + pct + '%"></i></div></section>';
+      '<div class="pb-sub"><i class="dot" style="background:' + color + '"></i>' + doneList.length + ' done · ' + pct + '% complete</div>' +
+      '<div class="pb-bar"><i style="width:' + pct + '%;background:' + color + '"></i></div></section>';
     html += '<section class="card">' + (list.length ? timelineHTML(list) : emptyHTML('Nothing open here', 'Add a task to this list.', true)) + '</section>';
     if (doneList.length) {
       html += '<div class="date-head"><span class="d1">Completed</span><span class="d2">' + doneList.length + '</span></div>' +
@@ -953,11 +1100,13 @@
     draft = t
       ? { id:t.id, title:t.title, notes:t.notes || '', due:t.due || '', time:t.time || '', priority:t.priority,
           projectId:t.projectId || '', repeat:t.repeat || null, pickOpen:false, calMonth:null,
+          labels:(t.labels || []).slice(),
           subtasks:(t.subtasks || []).map(function (s) { return { id:s.id, title:s.title, done:s.done }; }) }
       : { id:null, title:(defaults && defaults.title) || '', notes:(defaults && defaults.notes) || '',
           due:(defaults && defaults.due) || '', time:(defaults && defaults.time) || '',
           priority:(defaults && defaults.priority) || 3, projectId:(defaults && defaults.projectId) || '',
-          repeat:(defaults && defaults.repeat) || null, subtasks:[], pickOpen:false, calMonth:null };
+          repeat:(defaults && defaults.repeat) || null, subtasks:[], pickOpen:false, calMonth:null,
+          labels:(defaults && defaults.labels) ? defaults.labels.slice() : [] };
     sheet = { mode:'task' };
     renderSheet(); showSheet();
     setTimeout(function () { var el = document.getElementById('f-title'); if (el) el.focus(); }, 260);
@@ -1084,6 +1233,29 @@
     return out;
   }
 
+  function labelFieldHTML() {
+    var names = allLabels().map(function (l) { return l.name; });
+    draft.labels.forEach(function (l) { if (names.indexOf(l) < 0) names.push(l); });
+    var out = '<div class="chips">';
+    if (!names.length) out += '<span class="step-empty" style="margin:0">No labels yet. Type one below.</span>';
+    names.slice(0, 14).forEach(function (n) {
+      var on = draft.labels.indexOf(n) >= 0;
+      var c = labelColor(n);
+      out += '<button class="chip' + (on ? ' on' : '') + '" data-label="' + esc(n) + '" style="' +
+        (on ? 'background:' + c + '1f;border-color:' + c + ';color:' + c + ';' : 'color:' + c + ';border-color:' + c + '33;') +
+        '">#' + esc(n) + '</button>';
+    });
+    out += '</div>' +
+      '<div class="step-add" style="margin-top:9px"><input id="f-label" placeholder="New label" autocomplete="off">' +
+      '<button data-act="add-label">Add</button></div>';
+    return out;
+  }
+
+  function refreshLabelField() {
+    var el = document.getElementById('labelField');
+    if (el) el.innerHTML = labelFieldHTML();
+  }
+
   function stepRows() {
     if (!draft.subtasks.length) return '<div class="step-empty">No steps yet</div>';
     var show = draft.showAllSteps ? draft.subtasks.length : Math.min(draft.subtasks.length, 8);
@@ -1121,6 +1293,7 @@
         '<div class="field"><label>Repeat</label><div class="chips" id="repeatChips">' + repeatChips() + '</div></div>' +
         '<div class="field"><label>Priority</label><div class="chips" id="priChips">' + priChips() + '</div></div>' +
         '<div class="field"><label>List</label><div class="chips" id="projChips">' + projChips() + '</div></div>' +
+        '<div class="field"><label>Labels</label><div id="labelField">' + labelFieldHTML() + '</div></div>' +
         '<div class="field"><label>Steps</label><div id="stepRows">' + stepRows() + '</div>' +
           '<div class="step-add"><input id="f-step" placeholder="Add a step" autocomplete="off">' +
           '<button data-act="add-step">Add</button></div></div>' +
@@ -1230,6 +1403,16 @@
       sub = activeTasks().filter(function (t) { return !t.due; }).length + ' with no date';
       back = true; tab = 'browse';
     }
+    else if (v === 'stats') {
+      title = 'Stats';
+      sub = state.tasks.filter(function (t) { return t.done; }).length + ' finished so far';
+      back = true; tab = 'browse';
+    }
+    else if (v.indexOf('label:') === 0) {
+      title = '#' + v.slice(6);
+      sub = activeTasks().filter(function (t) { return (t.labels || []).indexOf(v.slice(6)) >= 0; }).length + ' open';
+      back = true; tab = 'browse';
+    }
     else if (v === 'done') {
       title = 'Done';
       sub = state.tasks.filter(function (t) { return t.done; }).length + ' completed';
@@ -1253,7 +1436,9 @@
     else if (v === 'browse') body = viewBrowse();
     else if (v === 'search') body = viewSearch();
     else if (v === 'unplanned') body = viewUnplanned();
+    else if (v === 'stats') body = viewStats();
     else if (v === 'done') body = viewDone();
+    else if (v.indexOf('label:') === 0) body = viewLabel(v.slice(6));
     else body = viewProject(v.slice(8));
 
     document.getElementById('view').innerHTML = body;
@@ -1284,7 +1469,7 @@
         spawned = {
           id: uid(), title: t.title, notes: t.notes, due: nd, time: t.time, priority: t.priority,
           projectId: t.projectId, done: false, createdAt: Date.now(), completedAt: null,
-          repeat: t.repeat,
+          repeat: t.repeat, labels: (t.labels || []).slice(),
           subtasks: (t.subtasks || []).map(function (x) { return { id: uid(), title: x.title, done: false }; })
         };
         state.tasks.push(spawned);
@@ -1320,7 +1505,7 @@
       if (t) {
         t.title = draft.title; t.notes = draft.notes; t.due = draft.due || null; t.time = draft.time || null;
         t.priority = draft.priority; t.projectId = draft.projectId || null; t.subtasks = draft.subtasks;
-        t.repeat = draft.repeat || null;
+        t.repeat = draft.repeat || null; t.labels = draft.labels.slice();
         delete t.sample;
       }
       toast('Task updated');
@@ -1329,7 +1514,7 @@
       state.tasks.push({
         id: uid(), title: draft.title, notes: draft.notes, due: draft.due || null, time: draft.time || null,
         priority: draft.priority, projectId: draft.projectId || null, done: false, createdAt: Date.now(),
-        completedAt: null, subtasks: draft.subtasks, repeat: draft.repeat || null
+        completedAt: null, subtasks: draft.subtasks, repeat: draft.repeat || null, labels: draft.labels.slice()
       });
       toast('Task added');
       if (draft.time) askNotify();
@@ -1410,6 +1595,14 @@
     if ((v = el.getAttribute('data-cal'))) { draft.due = v; draft.pickOpen = false; refreshDueField(); return; }
     if ((v = el.getAttribute('data-calnav'))) { shiftCal(+v); return; }
     if ((v = el.getAttribute('data-project'))) { setView('project:' + v); return; }
+    if ((v = el.getAttribute('data-label-view'))) { setView('label:' + v); return; }
+    if ((v = el.getAttribute('data-label'))) {
+      var ln = v;
+      var at = draft.labels.indexOf(ln);
+      if (at >= 0) draft.labels.splice(at, 1); else if (draft.labels.length < 6) draft.labels.push(ln);
+      refreshLabelField();
+      return;
+    }
     if ((v = el.getAttribute('data-color'))) { draft.color = v; renderSheet(); return; }
     if ((v = el.getAttribute('data-theme-opt'))) { setTheme(v); renderSheet(); return; }
     if ((v = el.getAttribute('data-set'))) {
@@ -1489,6 +1682,17 @@
       draft.calMonth = draft.due ? draft.due.slice(0, 7) : todayISO().slice(0, 7);
       refreshDueField();
     } else if (act === 'open-settings') { openSettings();
+    } else if (act === 'open-stats') { setView('stats');
+    } else if (act === 'add-label') {
+      var li = document.getElementById('f-label');
+      var val = li ? li.value.trim().replace(/^#+/, '').toLowerCase().replace(/\s+/g, '-') : '';
+      if (val && draft.labels.indexOf(val) < 0 && draft.labels.length < 6) {
+        draft.labels.push(val);
+        refreshLabelField();
+        var again = document.getElementById('f-label');
+        if (again) { again.value = ''; again.focus(); }
+      } else if (val && draft.labels.length >= 6) { toast('Six labels is the limit'); }
+      else if (li) li.focus();
     } else if (act === 'search-clear') {
       searchQ = '';
       var si0 = document.getElementById('search-input');
@@ -1538,6 +1742,7 @@
     if (e.target.id === 'search-input') { e.preventDefault(); e.target.blur(); return; }
     if (e.target.id === 'quick-input') { e.preventDefault(); addFromQuick(e.target.value); e.target.value = ''; e.target.blur(); }
     else if (e.target.id === 'f-title') { e.preventDefault(); saveTaskFromSheet(); }
+    else if (e.target.id === 'f-label') { e.preventDefault(); var lb = document.querySelector('[data-act="add-label"]'); if (lb) lb.click(); }
     else if (e.target.id === 'f-step') { e.preventDefault(); var b = document.querySelector('[data-act="add-step"]'); if (b) b.click(); }
   });
 
@@ -1552,7 +1757,7 @@
   document.getElementById('settingsBack').addEventListener('click', function () { closeSettings(); });
   document.getElementById('backBtn').addEventListener('click', function () {
     var v = currentView();
-    if (v.indexOf('project:') === 0 || v === 'unplanned' || v === 'done') setView('browse');
+    if (v.indexOf('project:') === 0 || v.indexOf('label:') === 0 || v === 'unplanned' || v === 'done' || v === 'stats') setView('browse');
     else setView('today');
   });
 
@@ -1561,7 +1766,7 @@
     if (menuOpen) { closeMenu(); return true; }
     if (sheet) { closeSheet(); return true; }
     var v = currentView();
-    if (v.indexOf('project:') === 0 || v === 'unplanned' || v === 'done') { setView('browse'); return true; }
+    if (v.indexOf('project:') === 0 || v.indexOf('label:') === 0 || v === 'unplanned' || v === 'done' || v === 'stats') { setView('browse'); return true; }
     if (v !== 'today') { setView('today'); return true; }
     return false;
   };

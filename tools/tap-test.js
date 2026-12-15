@@ -128,6 +128,19 @@ const R=[];
   await tap('About','close','#sheet [data-act="close-sheet"]',async()=>!(await isOn('sheet-wrap')));
   await tap('Settings','back','#settingsBack',async()=>!(await isOn('settings')));
 
+  /* ---- labels + stats ---- */
+  await tab('browse');
+  await tap('Browse','label row','[data-label-view]',()=>ev(()=>document.getElementById('screen-title').textContent.charAt(0)==='#'));
+  await tap('Label','back','#backBtn',()=>ev(()=>document.getElementById('screen-title').textContent==='Browse'));
+  await tap('Browse','stats row','[data-act="open-stats"]',()=>ev(()=>document.getElementById('screen-title').textContent==='Stats'));
+  await tap('Stats','back','#backBtn',()=>ev(()=>document.getElementById('screen-title').textContent==='Browse'));
+  await tab('today');
+  await tap('Today','open a task for labels','#view [data-edit]',()=>isOn('sheet-wrap'));
+  await tap('Sheet','label chip','#labelField .chip',()=>ev(()=>!!document.querySelector('#labelField .chip.on')));
+  await ev(()=>{document.getElementById('f-label').value='someday';});
+  await tap('Sheet','add a label','[data-act="add-label"]',()=>ev(()=>[...document.querySelectorAll('#labelField .chip')].some(x=>x.textContent==='#someday')));
+  await closeOverlays();
+
   /* ---- Search ---- */
   await tab('search');
   await tap('Search','field','#search-input',()=>ev(()=>document.activeElement.id==='search-input'));
