@@ -841,11 +841,12 @@
     } else if (sheet.mode === 'about') {
       var open = activeTasks().length, done = state.tasks.filter(function (t) { return t.done; }).length;
       el.innerHTML = '<div class="grab"></div><h2 class="sheet-title">About Tempo</h2>' +
-        '<div class="about-row"><span>Version</span><span>1.1</span></div>' +
+        '<div class="about-row"><span>Version</span><span>1.2</span></div>' +
         '<div class="about-row"><span>Tasks</span><span>' + open + ' open · ' + done + ' done</span></div>' +
         '<div class="about-row"><span>Lists</span><span>' + state.projects.length + '</span></div>' +
         '<div class="about-row"><span>Storage</span><span>On this device only</span></div>' +
         '<div class="about-row"><span>Network</span><span>None</span></div>' +
+        (window.TempoHost && window.TempoHost.diagnostics ? '<div class="about-row"><span>Engine</span><span>' + esc(String(window.TempoHost.diagnostics()).split('\n').slice(0,2).join(' · ')) + '</span></div>' : '') +
         '<div class="sheet-actions"><button class="btn btn-soft" data-act="close-sheet">Close</button></div>';
     }
   }

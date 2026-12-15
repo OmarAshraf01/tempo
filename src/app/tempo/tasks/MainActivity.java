@@ -19,6 +19,7 @@ import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -26,6 +27,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
@@ -43,6 +45,9 @@ public class MainActivity extends Activity {
     private int insetTopCss = 0;
     private boolean pageReady = false;
     private String pendingTaskId = null;
+    private boolean usedFallback = false;
+    private boolean darkNow = false;
+    private String lastError = "none";
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -94,6 +99,22 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
+                if (req != null && req.isForMainFrame()) {
+                    lastError = "main frame: " + err.getDescription() + " (" + err.getErrorCode() + ")";
+                    recover();
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse r) {
+                if (req != null && req.isForMainFrame()) {
+                    lastError = "main frame http " + (r == null ? "?" : r.getStatusCode());
+                    recover();
+                }
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 pageReady = true;
                 pushInsets();
@@ -112,7 +133,114 @@ public class MainActivity extends Activity {
             pendingTaskId = getIntent().getStringExtra("taskId");
         }
 
-        web.loadUrl("https://" + HOST + "/index.html?t=" + (dark ? "dark" : "light"));
+        loadApp();
+    }
+
+    /** Load the UI from a real https origin so storage works, without ever touching the network. */
+    private void loadApp() {
+        darkNow = effectiveDark();
+        usedFallback = false;
+        pageReady = false;
+        try {
+            String html = readAsset("index.html");
+            web.loadDataWithBaseURL("https://" + HOST + "/", html, "text/html", "UTF-8", null);
+        } catch (Exception e) {
+            lastError = "asset read: " + e;
+            recover();
+        }
+        watch(4000);
+    }
+
+    private void watch(final long afterMs) {
+        if (web == null) return;
+        web.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (pageReady) return;
+                if (!usedFallback) {
+                    lastError = lastError + " | no paint after " + afterMs + "ms";
+                    recover();
+                } else {
+                    showProblem();
+                }
+            }
+        }, afterMs);
+    }
+
+    private String readAsset(String name) throws IOException {
+        InputStream in = getAssets().open(name);
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+        in.close();
+        return bo.toString("UTF-8");
+    }
+
+    /**
+     * Second attempt: fetch the page through the https interceptor instead of loadDataWithBaseURL.
+     * Both keep the same origin, so a fallback can never show the user an empty app by accident.
+     */
+    private void recover() {
+        if (web == null) return;
+        if (!usedFallback) {
+            usedFallback = true;
+            try {
+                web.loadUrl("https://" + HOST + "/index.html");
+                watch(4000);
+                return;
+            } catch (Exception e) {
+                lastError = lastError + " | retry: " + e;
+            }
+        }
+        showProblem();
+    }
+
+    private void showProblem() {
+        final float d = getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.parseColor(darkNow ? "#0B1614" : "#F2FAF9"));
+        int pad = Math.round(24 * d);
+        box.setPadding(pad, Math.round(72 * d), pad, pad);
+
+        android.widget.TextView t = new android.widget.TextView(this);
+        t.setText("Tempo could not start its screen.");
+        t.setTextSize(20);
+        t.setTextColor(Color.parseColor(darkNow ? "#E9F4F1" : "#0E2A27"));
+        box.addView(t);
+
+        android.widget.TextView sub = new android.widget.TextView(this);
+        sub.setText("This is usually the phone's WebView being out of date. Updating \"Android System WebView\" in the Play Store fixes it. Details for support:\n\n" + diagnostics());
+        sub.setTextSize(14);
+        sub.setPadding(0, Math.round(12 * d), 0, 0);
+        sub.setTextColor(Color.parseColor(darkNow ? "#87A5A0" : "#6B8A86"));
+        box.addView(sub);
+
+        android.widget.Button b = new android.widget.Button(this);
+        b.setText("Try again");
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { setContentView(web); loadApp(); }
+        });
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Math.round(20 * d);
+        box.addView(b, lp);
+
+        setContentView(box);
+    }
+
+    private String diagnostics() {
+        String ua = "unknown";
+        try { ua = WebSettings.getDefaultUserAgent(this); } catch (Exception ignored) {}
+        String wv = "unknown";
+        try {
+            int i = ua.indexOf("Chrome/");
+            if (i >= 0) wv = ua.substring(i + 7).split("\\.")[0];
+        } catch (Exception ignored) {}
+        return "Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n"
+                + "WebView " + wv + "\n"
+                + "Last error: " + lastError;
     }
 
     @Override
@@ -260,6 +388,9 @@ public class MainActivity extends Activity {
         public String takePending() {
             return Store.takePending(MainActivity.this);
         }
+
+        @JavascriptInterface
+        public String diagnostics() { return MainActivity.this.diagnostics(); }
 
         @JavascriptInterface
         public String status() {
